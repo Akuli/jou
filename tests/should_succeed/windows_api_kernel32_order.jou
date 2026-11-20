@@ -1,0 +1,58 @@
+import "stdlib/assert.jou"
+import "stdlib/ascii.jou"
+import "stdlib/str.jou"
+import "stdlib/io.jou"
+
+
+def add_space(s: byte*) -> None:
+    if ends_with(s, "A"):
+        strcpy(&s[strlen(s) - 1], " A")
+    if ends_with(s, "W"):
+        strcpy(&s[strlen(s) - 1], " W")
+
+def remove_space(s: byte*) -> None:
+    if ends_with(s, " A"):
+        strcpy(&s[strlen(s) - 2], "A")
+    if ends_with(s, " W"):
+        strcpy(&s[strlen(s) - 2], "W")
+
+
+global big_buffer: byte[1_000_000]
+
+def check(path: byte*, prefix: byte*, prefix_description: byte*) -> None:
+    f = fopen(path, "rb")
+    assert f != NULL
+
+    prev_name, name: byte[500]
+    prev_name[0] = '\0'
+    prev_lineno = -1
+
+    for lineno = 1; fgets(big_buffer, sizeof(big_buffer), f) != NULL; lineno++:
+        if starts_with(big_buffer, prefix):
+            snprintf(name, sizeof(name) - 10, "%.*s", strcspn(&big_buffer[strlen(prefix)], "(:") as int, &big_buffer[strlen(prefix)])
+            trim_ascii_whitespace(name)
+
+            # Make sure that FooA and FooW go together
+            add_space(name)
+            add_space(prev_name)
+            cmp = strcmp(prev_name, name)
+            remove_space(name)
+            remove_space(prev_name)
+
+            if cmp > 0:
+                printf("%s statements are not in alphabetical order:\n", prefix_description)
+                printf("  %s:%d: %s\n", path, prev_lineno, prev_name)
+                printf("  %s:%d: %s\n", path, lineno, name)
+                printf("\n")
+
+            prev_lineno = lineno
+            strcpy(prev_name, name)
+
+    fclose(f)
+
+
+def main() -> int:
+    check("stdlib/windows_api/kernel32.jou", "declare ", "Function declarations")
+    check("stdlib/windows_api/kernel32.jou", "class ", "Classes")
+
+    return 0
