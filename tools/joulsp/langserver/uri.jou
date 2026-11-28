@@ -13,7 +13,10 @@ import "stdlib/ascii.jou"
 import "stdlib/str.jou"
 import "stdlib/mem.jou"
 
+import "../big_buffer.jou"
 
+
+# Can't use big_buffer because the string being converted might come from it
 global error_buf: byte[4096]
 
 
@@ -49,10 +52,11 @@ def uri_to_path_windows(uri: byte*) -> None:
     if not starts_with(uri, "file://"):
         # Can't use big_buffer, because uri may be stored in it
         snprintf(error_buf, sizeof(error_buf), "URI does not start with file:// like it should:", uri)
+        fail(error_buf)
 
     eat_prefix(uri, "file://")
-
     undo_percent_escapes(uri)
+
     for p = uri; *p != '\0'; p++:
         if *p == '/':
             *p = '\\'
@@ -75,6 +79,7 @@ def uri_to_path_posix(uri: byte*) -> None:
     if not starts_with(uri, "file:///"):
         # Can't use big_buffer, because uri may be stored in it
         snprintf(error_buf, sizeof(error_buf), "URI does not start with file:/// like it should:", uri)
+        fail(error_buf)
 
     eat_prefix(uri, "file://")
     undo_percent_escapes(uri)
@@ -88,4 +93,59 @@ def uri_to_path(uri: byte*) -> None:
         uri_to_path_posix(uri)
 
 
-# TODO: path to URI
+# Input path must NOT come from big_buffer. It is used for output.
+@public  # public for tests
+def path_to_uri_windows(path: byte*) -> byte*:
+    strcpy(big_buffer, "file://")
+    out = &big_buffer[strlen(big_buffer)]
+
+    if is_ascii_letter(path[0]) and path[1] == ':' and (path[2] == '/' or path[2] == '\\'):
+        *out++ = '/'
+        *out++ = *path++ | (32 as byte)  # lowercase drive letter
+    elif starts_with(path, "\\\\"):
+        # UNC path like \\server\share\foo\bar.jou
+        path = &path[2]
+
+    # Stay a little bit away from end of big_buffer to prevent overflows
+    while out < &array_end(big_buffer)[-10] and *path != '\0':
+        c = *path++
+        if c == '\\':
+            *out++ = '/'
+        elif is_ascii_letter(c) or is_ascii_digit(c) or c == '/' or c == '.' or c == '_' or c == '-' or c == '~':
+            *out++ = c
+        else:
+            *out++ = '%'
+            *out++ = "0123456789ABCDEF"[c >> 4]
+            *out++ = "0123456789ABCDEF"[c & 0xf]
+
+    *out = '\0'
+    return big_buffer
+
+
+# Input path must NOT come from big_buffer. It is used for output.
+@public  # public for tests
+def path_to_uri_posix(path: byte*) -> byte*:
+    strcpy(big_buffer, "file://")
+    out = &big_buffer[strlen(big_buffer)]
+
+    # Stay a little bit away from end of big_buffer to prevent overflows
+    while out < &array_end(big_buffer)[-10] and *path != '\0':
+        c = *path++
+        if is_ascii_letter(c) or is_ascii_digit(c) or c == '/' or c == '.' or c == '_' or c == '-' or c == '~':
+            *out++ = c
+        else:
+            *out++ = '%'
+            *out++ = "0123456789ABCDEF"[c >> 4]
+            *out++ = "0123456789ABCDEF"[c & 0xf]
+
+    *out = '\0'
+    return big_buffer
+
+
+# Input path must NOT come from big_buffer. It is used for output.
+@public
+def path_to_uri(uri: byte*) -> None:
+    if WINDOWS:
+        path_to_uri_windows(uri)
+    else:
+        path_to_uri_posix(uri)

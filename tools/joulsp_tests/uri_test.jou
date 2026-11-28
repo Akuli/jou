@@ -64,7 +64,70 @@ def test_uri_to_path_posix() -> None:
         puts(buf)
 
 
+def test_path_to_uri_windows() -> None:
+    puts("*** path_to_uri_windows() ***")  # Output: *** path_to_uri_windows() ***
+    paths = [
+        # Output: file:///c%3A/Users/Alice/project/index.ts
+        "C:\\Users\\Alice\\project\\index.ts",
+
+        # Output: file:///d%3A/Folder%20with%20Spaces/file%20Name%21.txt
+        "D:\\Folder with Spaces\\file Name!.txt",
+
+        # Output: file:///c%3A/data/item%231%3Fdraft%3DTrue.md
+        "C:\\data\\item#1?draft=True.md",
+
+        # Output: file:///c%3A/100%25_done-file~v1.txt
+        "C:\\100%_done-file~v1.txt",
+
+        # Output: file://server/share/docs/spec.pdf
+        "\\\\server\\share\\docs\\spec.pdf",
+
+        # Output: file://server/share/My%20Folder/report%23final.docx
+        "\\\\server\\share\\My Folder\\report#final.docx",
+
+        # Output: file:///c%3A/%C3%96rkki/M%C3%B6rk%C3%B6
+        "C:\\Örkki\\Mörkö",
+
+        # Output: file:///c%3A/
+        "C:\\",
+
+        # Output: file://server/share/
+        "\\\\server\\share\\",
+    ]
+
+    for i = 0; i < array_count(paths); i++:
+        puts(path_to_uri_windows(paths[i]))
+
+
+def test_path_to_uri_posix() -> None:
+    puts("*** path_to_uri_posix() ***")  # Output: *** path_to_uri_posix() ***
+    paths = [
+        # Output: file:///home/alice/project/index.ts
+        "/home/alice/project/index.ts",
+
+        # Output: file:///home/alice/Folder%20with%20Spaces/file%20Name%21.txt
+        "/home/alice/Folder with Spaces/file Name!.txt",
+
+        # Output: file:///tmp/data/item%231%3Fdraft%3DTrue.md
+        "/tmp/data/item#1?draft=True.md",
+
+        # Output: file:///tmp/50%25_off-item~1.json
+        "/tmp/50%_off-item~1.json",
+
+        # Output: file:///home/alice/%C3%96rkki/M%C3%B6rk%C3%B6
+        "/home/alice/Örkki/Mörkö",
+
+        # Output: file:///
+        "/",
+    ]
+
+    for i = 0; i < array_count(paths); i++:
+        puts(path_to_uri_posix(paths[i]))
+
+
 def main() -> int:
     test_uri_to_path_windows()
     test_uri_to_path_posix()
+    test_path_to_uri_windows()
+    test_path_to_uri_posix()
     return 0
