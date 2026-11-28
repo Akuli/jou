@@ -9,11 +9,11 @@
 #   path --> URI: takes a buffer size as argument and does not exceed it
 
 import "stdlib/assert.jou"
+import "stdlib/mem.jou"
 import "stdlib/ascii.jou"
 import "stdlib/str.jou"
-import "stdlib/mem.jou"
 
-import "../big_buffer.jou"
+import "./fail.jou"
 
 
 # Can't use big_buffer because the string being converted might come from it
@@ -30,12 +30,6 @@ def hexdigit_value(b: byte) -> int:
         return 10 + (b - 'a')
     return -1
 
-
-def eat_prefix(s: byte*, prefix: byte*) -> None:
-    assert starts_with(s, prefix)
-    memmove(s, &s[strlen(prefix)], strlen(s) - strlen(prefix) + 1)
-
-
 def undo_percent_escapes(s: byte*) -> None:
     out = s
     while *s != '\0':
@@ -46,44 +40,40 @@ def undo_percent_escapes(s: byte*) -> None:
             *out++ = *s++
     *out = '\0'
 
+def remove_first_n_bytes(s: byte*, n: int) -> None:
+    memmove(s, &s[n], strlen(&s[n]) + 1)
+
 
 @public  # public for tests
 def uri_to_path_windows(uri: byte*) -> None:
     if not starts_with(uri, "file://"):
-        # Can't use big_buffer, because uri may be stored in it
-        snprintf(error_buf, sizeof(error_buf), "URI does not start with file:// like it should:", uri)
-        fail(error_buf)
+        snprintf(error_buf, sizeof(error_buf), "URI does not start with file:// like it should: %s", uri)
+        langserver_fail(error_buf)
 
-    eat_prefix(uri, "file://")
     undo_percent_escapes(uri)
-
     for p = uri; *p != '\0'; p++:
         if *p == '/':
             *p = '\\'
 
-    if uri[0] == '\\':
-        # Turn \c:\Blah into C:\Blah
-        eat_prefix(uri, "\\")
+    assert starts_with(uri, "file:\\\\")  # a somewhat cursed intermediate state
+
+    if starts_with(uri, "file:\\\\\\"):
+        # Turn file:///c:/Blah into C:\Blah
+        remove_first_n_bytes(uri, 8)
         if is_ascii_letter(uri[0]) and uri[1] == ':':
             uri[0] &= ~32  # make uppercase
     else:
-        # Turn server\share\file.pdf into \\server\share\file.pdf
-        # We deleted file:// so there's plenty of room to add a couple characters.
-        memmove(&uri[2], uri, strlen(uri) + 1)
-        uri[0] = '\\'
-        uri[1] = '\\'
-
+        # Turn file://server/share/file.pdf into \\server\share\file.pdf
+        remove_first_n_bytes(uri, 5)
 
 @public  # public for tests
 def uri_to_path_posix(uri: byte*) -> None:
     if not starts_with(uri, "file:///"):
-        # Can't use big_buffer, because uri may be stored in it
-        snprintf(error_buf, sizeof(error_buf), "URI does not start with file:/// like it should:", uri)
-        fail(error_buf)
+        snprintf(error_buf, sizeof(error_buf), "URI does not start with file:/// like it should: %s", uri)
+        langserver_fail(error_buf)
 
-    eat_prefix(uri, "file://")
     undo_percent_escapes(uri)
-
+    remove_first_n_bytes(uri, 7)
 
 @public
 def uri_to_path(uri: byte*) -> None:
@@ -93,59 +83,79 @@ def uri_to_path(uri: byte*) -> None:
         uri_to_path_posix(uri)
 
 
-# Input path must NOT come from big_buffer. It is used for output.
-@public  # public for tests
-def path_to_uri_windows(path: byte*) -> byte*:
-    strcpy(big_buffer, "file://")
-    out = &big_buffer[strlen(big_buffer)]
+# Result must fit!
+def do_percent_escapes(s: byte*) -> None:
+    safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._-~"
 
-    if is_ascii_letter(path[0]) and path[1] == ':' and (path[2] == '/' or path[2] == '\\'):
-        *out++ = '/'
-        *out++ = *path++ | (32 as byte)  # lowercase drive letter
-    elif starts_with(path, "\\\\"):
-        # UNC path like \\server\share\foo\bar.jou
-        path = &path[2]
+    growth = 0
+    for p = s; *p != '\0'; p++:
+        if strchr(safe, *p) == NULL:
+            growth += 2
 
-    # Stay a little bit away from end of big_buffer to prevent overflows
-    while out < &array_end(big_buffer)[-10] and *path != '\0':
-        c = *path++
-        if c == '\\':
-            *out++ = '/'
-        elif is_ascii_letter(c) or is_ascii_digit(c) or c == '/' or c == '.' or c == '_' or c == '-' or c == '~':
-            *out++ = c
+    # Move original contents out of the way to make room
+    input = &s[growth]
+    memmove(input, s, strlen(s) + 1)
+
+    while *input != '\0':
+        c = *input++
+        if strchr(safe, c) == NULL:
+            *s++ = '%'
+            *s++ = "0123456789ABCDEF"[c >> 4]
+            *s++ = "0123456789ABCDEF"[c & 0xf]
         else:
-            *out++ = '%'
-            *out++ = "0123456789ABCDEF"[c >> 4]
-            *out++ = "0123456789ABCDEF"[c & 0xf]
+            *s++ = c
+    *s = '\0'
 
-    *out = '\0'
-    return big_buffer
+# Result must fit!
+def add_prefix(s: byte*, prefix: byte*) -> None:
+    memmove(&s[strlen(prefix)], s, strlen(s) + 1)
+    memcpy(s, prefix, strlen(prefix))
 
 
-# Input path must NOT come from big_buffer. It is used for output.
 @public  # public for tests
-def path_to_uri_posix(path: byte*) -> byte*:
-    strcpy(big_buffer, "file://")
-    out = &big_buffer[strlen(big_buffer)]
+def path_to_uri_windows(path: byte*, max_size: int) -> None:
+    # Worst case: every byte becomes a 3-byte percent escape, and there's a
+    # file:/// prefix. I'm adding a few extra bytes to be safe.
+    if strlen("file:///") + 3*strlen(path) + 10 >= max_size:
+        snprintf(error_buf, sizeof(error_buf), "path is too long to be converted into URI within a %d-byte buffer: %s", max_size, path)
+        langserver_fail(error_buf)
 
-    # Stay a little bit away from end of big_buffer to prevent overflows
-    while out < &array_end(big_buffer)[-10] and *path != '\0':
-        c = *path++
-        if is_ascii_letter(c) or is_ascii_digit(c) or c == '/' or c == '.' or c == '_' or c == '-' or c == '~':
-            *out++ = c
-        else:
-            *out++ = '%'
-            *out++ = "0123456789ABCDEF"[c >> 4]
-            *out++ = "0123456789ABCDEF"[c & 0xf]
-
-    *out = '\0'
-    return big_buffer
-
-
-# Input path must NOT come from big_buffer. It is used for output.
-@public
-def path_to_uri(uri: byte*) -> None:
-    if WINDOWS:
-        path_to_uri_windows(uri)
+    if starts_with(path, "\\\\"):
+        unc = True
+    elif is_ascii_letter(path[0]) and path[1] == ':' and (path[2] == '/' or path[2] == '\\'):
+        unc = False
     else:
-        path_to_uri_posix(uri)
+        snprintf(error_buf, sizeof(error_buf), "Windows path does not look like an absolute path or a UNC path: %s", path)
+        langserver_fail(error_buf)
+
+    for p = path; *p != '\0'; p++:
+        if *p == '\\':
+            *p = '/'
+    do_percent_escapes(path)
+
+    if unc:
+        # \\server\share\foo\bar.jou --> file://server/share/foo/bar.jou
+        add_prefix(path, "file:")
+    else:
+        # C:\foo\bar --> file:///c%3A/foo/bar
+        assert is_ascii_letter(*path)
+        *path |= 32 as byte  # make lowercase
+        add_prefix(path, "file:///")
+
+@public  # public for tests
+def path_to_uri_posix(path: byte*, max_size: int) -> None:
+    # Worst case: every byte becomes a 3-byte percent escape, and there's a
+    # file:// prefix. I'm adding a few extra bytes to be safe.
+    if strlen("file://") + 3*strlen(path) + 10 >= max_size:
+        snprintf(error_buf, sizeof(error_buf), "path is too long to be converted into URI within a %d-byte buffer: %s", max_size, path)
+        langserver_fail(error_buf)
+
+    do_percent_escapes(path)
+    add_prefix(path, "file://")
+
+@public
+def path_to_uri(uri: byte*, max_size: int) -> None:
+    if WINDOWS:
+        path_to_uri_windows(uri, max_size)
+    else:
+        path_to_uri_posix(uri, max_size)

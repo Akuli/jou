@@ -96,7 +96,11 @@ def test_path_to_uri_windows() -> None:
     ]
 
     for i = 0; i < array_count(paths); i++:
-        puts(path_to_uri_windows(paths[i]))
+        buf: byte[200]
+        assert strlen(paths[i]) < sizeof(buf)
+        strcpy(buf, paths[i])
+        path_to_uri_windows(buf, sizeof(buf))
+        puts(buf)
 
 
 def test_path_to_uri_posix() -> None:
@@ -122,7 +126,11 @@ def test_path_to_uri_posix() -> None:
     ]
 
     for i = 0; i < array_count(paths); i++:
-        puts(path_to_uri_posix(paths[i]))
+        buf: byte[200]
+        assert strlen(paths[i]) < sizeof(buf)
+        strcpy(buf, paths[i])
+        path_to_uri_posix(buf, sizeof(buf))
+        puts(buf)
 
 
 def main() -> int:
