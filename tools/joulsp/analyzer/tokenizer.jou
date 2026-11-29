@@ -170,7 +170,6 @@ def detect_banned_unicode_whitespace_character(codepoint: int) -> byte*:
         case _:
             return NULL
 
-
 def simple_file_content_checks(code: Slice[byte], dc: DiagnosticsCollector*) -> bool:
     lineno = 1
 
@@ -230,65 +229,6 @@ def comment(state: TokenizerState*) -> None:
     assert *state.ptr == '#'
     while *state.ptr != '\0' and *state.ptr != '\n':
         state.ptr++
-
-# This accesses the tokens directly, because this may create multiple tokens at
-# the same location.
-def handle_indentation(state: TokenizerState*, tokens: Slice[Token]*, allocator: Allocator*) -> None:
-    assert tokens.len == 0 or tokens.end()[-1].kind == TokenKind.Newline
-
-    # Go to start of next line that isn't blank or comment-only, for two reasons:
-    #   - Delete duplicate newlines
-    #   - Set location of indent/dedent tokens as it should be
-    while True:
-        p = state.ptr
-        while *p == ' ' or *p == '\r':
-            p++
-        if *p == '#':
-            while *p != '\n' and *p != '\0':
-                p++
-        if *p == '\n':
-            state.ptr = &p[1]
-        else:
-            break
-
-    # Find out what indentation level we are entering
-    n = strspn(state.ptr, " ") as int
-    if state.ptr[n] == '\0':
-        # End of file when last line has whitespace/comments but no trailing
-        # newline character
-        n = 0
-
-    if n % 4 == 0:
-        if tokens.len == 0 and n != 0:
-            state.dc.add_error(Slice[byte]{ptr = state.ptr, len = n}, "first line of code cannot be indented")
-
-        # Create indent tokens
-        while state.indent_level < n:
-            tokens.append(allocator, Token{kind = TokenKind.Indent, slice = Slice[byte]{ptr = &state.ptr[state.indent_level], len = 4}})
-            state.indent_level += 4
-
-        # Create dedent tokens
-        if state.indent_level > n:
-            if n == 0:
-                # We dedent all the way to column zero. Use previous newline's
-                # location for the dedents, so that we at least have something
-                # that is visible (not zero-length).
-                assert tokens.len > 0
-                assert tokens.end()[-1].kind == TokenKind.Newline
-                dedent_slice = tokens.end()[-1].slice
-            else:
-                dedent_slice = Slice[byte]{ptr = state.ptr, len = n}
-            while state.indent_level > n:
-                tokens.append(allocator, Token{kind = TokenKind.Dedent, slice = dedent_slice})
-                state.indent_level -= 4
-
-        assert state.indent_level == n
-
-    else:
-        state.dc.add_error(Slice[byte]{ptr = state.ptr, len = n}, "indentation must be a multiple of 4 spaces")
-        tokens.append(allocator, Token{kind = TokenKind.Error, slice = Slice[byte]{ptr = state.ptr, len = n}})
-
-    state.ptr = &state.ptr[n]
 
 def newline(state: TokenizerState*, next_token: Token*) -> None:
     assert *state.ptr == '\n'
@@ -397,7 +337,6 @@ def name_or_keyword(state: TokenizerState*, next_token: Token*) -> None:
     else:
         next_token.kind = TokenKind.Name
 
-
 # TODO(Jou): This exact function has been copy/pasted into a number of different
 # places. There's another one in URI handling of langserver. Move to stdlib...
 def hexdigit_value(c: byte) -> int:
@@ -408,7 +347,6 @@ def hexdigit_value(c: byte) -> int:
     if '0' <= c and c <= '9':
         return c - '0'
     return -1
-
 
 # This doesn't check if the value is too big to fit into whatever integer type.
 def is_valid_integer(slice: Slice[byte]) -> bool:
@@ -501,7 +439,6 @@ def number(state: TokenizerState*, next_token: Token*) -> None:
         snprintf(big_buffer, sizeof(big_buffer), "invalid number or variable name \"%.*s\"", next_token.slice.len as int, next_token.slice.ptr)
         state.dc.add_error(next_token.slice, big_buffer)
 
-
 def bad_byte(state: TokenizerState*, next_token: Token*) -> None:
     if is_ascii_printable(*state.ptr):
         snprintf(big_buffer, sizeof(big_buffer), "unexpected byte '%c' (%#02x)", *state.ptr, *state.ptr)
@@ -510,6 +447,66 @@ def bad_byte(state: TokenizerState*, next_token: Token*) -> None:
 
     *next_token = Token{kind = TokenKind.Error, slice = Slice[byte]{ptr = state.ptr++, len = 1}}
     state.dc.add_error(next_token.slice, big_buffer)
+
+
+# This accesses the tokens directly, because this may create multiple tokens at
+# the same location.
+def handle_indentation(state: TokenizerState*, tokens: Slice[Token]*, allocator: Allocator*) -> None:
+    assert tokens.len == 0 or tokens.end()[-1].kind == TokenKind.Newline
+
+    # Go to start of next line that isn't blank or comment-only, for two reasons:
+    #   - Delete duplicate newlines
+    #   - Set location of indent/dedent tokens as it should be
+    while True:
+        p = state.ptr
+        while *p == ' ' or *p == '\r':
+            p++
+        if *p == '#':
+            while *p != '\n' and *p != '\0':
+                p++
+        if *p == '\n':
+            state.ptr = &p[1]
+        else:
+            break
+
+    # Find out what indentation level we are entering
+    n = strspn(state.ptr, " ") as int
+    if state.ptr[n] == '\0':
+        # End of file when last line has whitespace/comments but no trailing
+        # newline character
+        n = 0
+
+    if n % 4 == 0:
+        if tokens.len == 0 and n != 0:
+            state.dc.add_error(Slice[byte]{ptr = state.ptr, len = n}, "first line of code cannot be indented")
+
+        # Create indent tokens
+        while state.indent_level < n:
+            tokens.append(allocator, Token{kind = TokenKind.Indent, slice = Slice[byte]{ptr = &state.ptr[state.indent_level], len = 4}})
+            state.indent_level += 4
+
+        # Create dedent tokens
+        if state.indent_level > n:
+            if n == 0:
+                # We dedent all the way to column zero. Use previous newline's
+                # location for the dedents, so that we at least have something
+                # that is visible (not zero-length).
+                assert tokens.len > 0
+                assert tokens.end()[-1].kind == TokenKind.Newline
+                dedent_slice = tokens.end()[-1].slice
+            else:
+                dedent_slice = Slice[byte]{ptr = state.ptr, len = n}
+            while state.indent_level > n:
+                tokens.append(allocator, Token{kind = TokenKind.Dedent, slice = dedent_slice})
+                state.indent_level -= 4
+
+        assert state.indent_level == n
+
+    else:
+        state.dc.add_error(Slice[byte]{ptr = state.ptr, len = n}, "indentation must be a multiple of 4 spaces")
+        tokens.append(allocator, Token{kind = TokenKind.Error, slice = Slice[byte]{ptr = state.ptr, len = n}})
+
+    state.ptr = &state.ptr[n]
 
 
 @public
