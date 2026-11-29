@@ -9,6 +9,7 @@ import "stdlib/mem.jou"
 import "stdlib/str.jou"
 import "stdlib/io.jou"
 import "stdlib/ascii.jou"
+import "stdlib/json.jou"
 
 
 def go_to_project_root() -> None:
@@ -120,6 +121,66 @@ def get_keywords_from_documentation() -> List[byte*]:
     return result
 
 
+def append_keyword_if_missing(list: List[byte*]*, keyword: byte*) -> None:
+    for i = 0; i < list.len; i++:
+        if strcmp(list.ptr[i], keyword) == 0:
+            return
+    list.append(strdup(keyword))
+
+
+def append_keywords_from_regex(list: List[byte*]*, regex: byte*) -> None:
+    start = strstr(regex, "(")
+    assert start != NULL
+    start++
+
+    for p = start; *p != '\0'; p++:
+        if *p == '|' or *p == ')':
+            separator = *p
+            *p = '\0'
+            append_keyword_if_missing(list, start)
+            *p = separator
+            start = &p[1]
+            if separator == ')':
+                return
+
+    assert False
+
+
+def get_keywords_from_tm_language() -> List[byte*]:
+    f = fopen("Jou.tmLanguage.json", "rb")
+    assert f != NULL
+    grammar: byte[16384]
+    n = fread(grammar, 1, array_count(grammar) - 1, f)
+    assert n < array_count(grammar) - 1
+    grammar[n] = '\0'
+    fclose(f)
+
+    keywords = List[byte*]{}
+    repository = json_get(grammar, "repository")
+    category_names = ["imports", "keywords", "types", "constants"]
+    for i = 0; i < array_count(category_names); i++:
+        category_name = category_names[i]
+        category = json_get(repository, category_name)
+        for pattern = json_array_first(json_get(category, "patterns")); pattern != NULL; pattern = json_array_next(pattern):
+            name = json_to_string(json_get(pattern, "name"))
+            is_keyword_scope = (
+                starts_with(name, "keyword.")
+                or strcmp(name, "storage.type.primitive.jou") == 0
+                or strcmp(name, "constant.language.boolean.jou") == 0
+                or strcmp(name, "constant.language.null.jou") == 0
+                or strcmp(name, "variable.language.self.jou") == 0
+            )
+            free(name)
+            if is_keyword_scope:
+                regex = json_to_string(json_get(pattern, "match"))
+                assert regex != NULL
+                append_keywords_from_regex(&keywords, regex)
+                free(regex)
+
+    Sorter[byte*]{}.sort(keywords.ptr, keywords.len, case_insensitive_comparator)
+    return keywords
+
+
 # Frees all memory used by the list. Assumes each string is allocated separately.
 def list_to_string(list: List[byte*]) -> byte*:
     result = List[byte]{}
@@ -138,14 +199,17 @@ def main() -> int:
 
     keywords_compiler = list_to_string(get_keywords_from_compiler_source())
     keywords_doc = list_to_string(get_keywords_from_documentation())
+    keywords_tm_language = list_to_string(get_keywords_from_tm_language())
 
-    if strcmp(keywords_compiler, keywords_doc) != 0:
+    if strcmp(keywords_compiler, keywords_doc) != 0 or strcmp(keywords_compiler, keywords_tm_language) != 0:
         printf("Keywords are defined differently in different places!\n")
         printf("  Compiler:      %s\n", keywords_compiler)
         printf("  Documentation: %s\n", keywords_doc)
+        printf("  VS Code:       %s\n", keywords_tm_language)
         return 1
 
     printf("ok\n")  # Output: ok
     free(keywords_compiler)
     free(keywords_doc)
+    free(keywords_tm_language)
     return 0
