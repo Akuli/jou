@@ -11,111 +11,6 @@ import "./token.jou"
 import "../big_buffer.jou"
 
 
-# This seems to trick the compiler to optimize better.
-@inline
-def load(mem: byte*, n: int) -> uint64:
-    assert n <= 8  # must fit into uint64
-    # little-endian order to hopefully optimize nicely
-    result: uint64 = 0
-    for i = 0; i < n; i++:
-        result |= (mem[i] as uint64) << (8*i)
-    return result
-
-# This function is performance critical!
-def is_keyword(slice: Slice[byte]) -> bool:
-    # See also: tests/should_succeed/keywords.jou
-    match slice.len:
-        case 2:
-            return (
-                load(slice.ptr, 2) == load("as", 2)
-                or load(slice.ptr, 2) == load("if", 2)
-                or load(slice.ptr, 2) == load("or", 2)
-            )
-        case 3:
-            return (
-                load(slice.ptr, 3) == load("and", 3)
-                or load(slice.ptr, 3) == load("def", 3)
-                or load(slice.ptr, 3) == load("for", 3)
-                or load(slice.ptr, 3) == load("int", 3)
-                or load(slice.ptr, 3) == load("not", 3)
-            )
-        case 4:
-            return (
-                load(slice.ptr, 4) == load("bool", 4)
-                or load(slice.ptr, 4) == load("byte", 4)
-                or load(slice.ptr, 4) == load("case", 4)
-                or load(slice.ptr, 4) == load("elif", 4)
-                or load(slice.ptr, 4) == load("else", 4)
-                or load(slice.ptr, 4) == load("enum", 4)
-                or load(slice.ptr, 4) == load("int8", 4)
-                or load(slice.ptr, 4) == load("link", 4)
-                or load(slice.ptr, 4) == load("None", 4)
-                or load(slice.ptr, 4) == load("NULL", 4)
-                or load(slice.ptr, 4) == load("pass", 4)
-                or load(slice.ptr, 4) == load("self", 4)
-                or load(slice.ptr, 4) == load("True", 4)
-                or load(slice.ptr, 4) == load("void", 4)
-                or load(slice.ptr, 4) == load("with", 4)
-            )
-        case 5:
-            return (
-                load(slice.ptr, 5) == load("break", 5)
-                or load(slice.ptr, 5) == load("class", 5)
-                or load(slice.ptr, 5) == load("const", 5)
-                or load(slice.ptr, 5) == load("False", 5)
-                or load(slice.ptr, 5) == load("float", 5)
-                or load(slice.ptr, 5) == load("int16", 5)
-                or load(slice.ptr, 5) == load("int32", 5)
-                or load(slice.ptr, 5) == load("int64", 5)
-                or load(slice.ptr, 5) == load("match", 5)
-                or load(slice.ptr, 5) == load("uint8", 5)
-                or load(slice.ptr, 5) == load("union", 5)
-                or load(slice.ptr, 5) == load("while", 5)
-            )
-        case 6:
-            return (
-                load(slice.ptr, 6) == load("assert", 6)
-                or load(slice.ptr, 6) == load("double", 6)
-                or load(slice.ptr, 6) == load("global", 6)
-                or load(slice.ptr, 6) == load("import", 6)
-                or load(slice.ptr, 6) == load("return", 6)
-                or load(slice.ptr, 6) == load("sizeof", 6)
-                or load(slice.ptr, 6) == load("uint16", 6)
-                or load(slice.ptr, 6) == load("uint32", 6)
-                or load(slice.ptr, 6) == load("uint64", 6)
-            )
-        case 7:
-            return (
-                load(slice.ptr, 7) == load("declare", 7)
-                or load(slice.ptr, 7) == load("funcptr", 7)
-                or load(slice.ptr, 7) == load("typedef", 7)
-            )
-        case 8:
-            return (
-                load(slice.ptr, 8) == load("continue", 8)
-                or load(slice.ptr, 8) == load("noreturn", 8)
-            )
-        case 9:
-            # These don't fit into uint64
-            return starts_with(slice.ptr, "array_end")
-        case 10:
-            return starts_with(slice.ptr, "enum_count")
-        case 11:
-            return starts_with(slice.ptr, "array_count")
-        case 15:
-            return starts_with(slice.ptr, "embed_text_file")
-        case 17:
-            return starts_with(slice.ptr, "embed_binary_file")
-        case _:
-            return False
-
-
-class TokenizerState:
-    indent_level: int
-    dc: DiagnosticsCollector
-    ptr: byte*  # pointer into code, this is what the tokenizer is looking at, '\0' terminated
-
-
 def detect_banned_unicode_whitespace_character(codepoint: int) -> byte*:
     # Ban all UTF-8 whitespace characters (longest one is 3 bytes)
     # Python code used to generate this:
@@ -221,8 +116,187 @@ def simple_file_content_checks(code: Slice[byte], dc: DiagnosticsCollector*) -> 
     return True
 
 
+# This seems to trick the compiler to optimize better.
+@inline
+def load(mem: byte*, n: int) -> uint64:
+    assert n <= 8  # must fit into uint64
+    # little-endian order to hopefully optimize nicely
+    result: uint64 = 0
+    for i = 0; i < n; i++:
+        result |= (mem[i] as uint64) << (8*i)
+    return result
+
+# This function is performance critical!
+def is_keyword(slice: Slice[byte]) -> bool:
+    # See also: tests/should_succeed/keywords.jou
+    match slice.len:
+        case 2:
+            return (
+                load(slice.ptr, 2) == load("as", 2)
+                or load(slice.ptr, 2) == load("if", 2)
+                or load(slice.ptr, 2) == load("or", 2)
+            )
+        case 3:
+            return (
+                load(slice.ptr, 3) == load("and", 3)
+                or load(slice.ptr, 3) == load("def", 3)
+                or load(slice.ptr, 3) == load("for", 3)
+                or load(slice.ptr, 3) == load("int", 3)
+                or load(slice.ptr, 3) == load("not", 3)
+            )
+        case 4:
+            return (
+                load(slice.ptr, 4) == load("bool", 4)
+                or load(slice.ptr, 4) == load("byte", 4)
+                or load(slice.ptr, 4) == load("case", 4)
+                or load(slice.ptr, 4) == load("elif", 4)
+                or load(slice.ptr, 4) == load("else", 4)
+                or load(slice.ptr, 4) == load("enum", 4)
+                or load(slice.ptr, 4) == load("int8", 4)
+                or load(slice.ptr, 4) == load("link", 4)
+                or load(slice.ptr, 4) == load("None", 4)
+                or load(slice.ptr, 4) == load("NULL", 4)
+                or load(slice.ptr, 4) == load("pass", 4)
+                or load(slice.ptr, 4) == load("self", 4)
+                or load(slice.ptr, 4) == load("True", 4)
+                or load(slice.ptr, 4) == load("void", 4)
+                or load(slice.ptr, 4) == load("with", 4)
+            )
+        case 5:
+            return (
+                load(slice.ptr, 5) == load("break", 5)
+                or load(slice.ptr, 5) == load("class", 5)
+                or load(slice.ptr, 5) == load("const", 5)
+                or load(slice.ptr, 5) == load("False", 5)
+                or load(slice.ptr, 5) == load("float", 5)
+                or load(slice.ptr, 5) == load("int16", 5)
+                or load(slice.ptr, 5) == load("int32", 5)
+                or load(slice.ptr, 5) == load("int64", 5)
+                or load(slice.ptr, 5) == load("match", 5)
+                or load(slice.ptr, 5) == load("uint8", 5)
+                or load(slice.ptr, 5) == load("union", 5)
+                or load(slice.ptr, 5) == load("while", 5)
+            )
+        case 6:
+            return (
+                load(slice.ptr, 6) == load("assert", 6)
+                or load(slice.ptr, 6) == load("double", 6)
+                or load(slice.ptr, 6) == load("global", 6)
+                or load(slice.ptr, 6) == load("import", 6)
+                or load(slice.ptr, 6) == load("return", 6)
+                or load(slice.ptr, 6) == load("sizeof", 6)
+                or load(slice.ptr, 6) == load("uint16", 6)
+                or load(slice.ptr, 6) == load("uint32", 6)
+                or load(slice.ptr, 6) == load("uint64", 6)
+            )
+        case 7:
+            return (
+                load(slice.ptr, 7) == load("declare", 7)
+                or load(slice.ptr, 7) == load("funcptr", 7)
+                or load(slice.ptr, 7) == load("typedef", 7)
+            )
+        case 8:
+            return (
+                load(slice.ptr, 8) == load("continue", 8)
+                or load(slice.ptr, 8) == load("noreturn", 8)
+            )
+        case 9:
+            # These don't fit into uint64
+            return starts_with(slice.ptr, "array_end")
+        case 10:
+            return starts_with(slice.ptr, "enum_count")
+        case 11:
+            return starts_with(slice.ptr, "array_count")
+        case 15:
+            return starts_with(slice.ptr, "embed_text_file")
+        case 17:
+            return starts_with(slice.ptr, "embed_binary_file")
+        case _:
+            return False
+
 def looks_like_identifier(b: byte) -> bool:
     return b >= 128 or is_ascii_letter(b) or is_ascii_digit(b) or b == '_'
+
+# TODO(Jou): This exact function has been copy/pasted into a number of different
+# places. There's another one in URI handling of langserver. Move to stdlib...
+def hexdigit_value(c: byte) -> int:
+    if 'A' <= c and c <= 'F':
+        return 10 + (c - 'A')
+    if 'a' <= c and c <= 'f':
+        return 10 + (c - 'a')
+    if '0' <= c and c <= '9':
+        return c - '0'
+    return -1
+
+# This doesn't check if the value is too big to fit into whatever integer type.
+def is_valid_integer(slice: Slice[byte]) -> bool:
+    base = 10
+    if slice.len >= 2 and starts_with(slice.ptr, "0b"):
+        base = 2
+    if slice.len >= 2 and starts_with(slice.ptr, "0o"):
+        base = 8
+    if slice.len >= 2 and starts_with(slice.ptr, "0x"):
+        base = 16
+
+    if base != 10:
+        slice.ptr = &slice.ptr[2]
+        slice.len -= 2
+
+    for p = slice.ptr; p < slice.end(); p++:
+        v = hexdigit_value(*p)
+        if v == -1 or v >= base:
+            return False
+    return True
+
+def is_valid_double(slice: Slice[byte]) -> bool:
+    # See doc/compiler_internals/syntax-spec.md
+    #
+    # I verified the correctness of this function by asking an LLM to convert
+    # it to a DFA and then visualizing the DFA.
+
+    digits_before_dot = False
+    dot = False
+    digits_after_dot = False
+    minus = False
+    e = False
+    digits_after_e = False
+
+    for p = slice.ptr; p < slice.end(); p++:
+        match *p:
+            case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9':
+                if e:
+                    digits_after_e = True
+                elif dot:
+                    digits_after_dot = True
+                else:
+                    digits_before_dot = True
+            case '.':
+                if dot or e or not digits_before_dot:
+                    return False
+                dot = True
+            case 'e':
+                if e or not digits_before_dot or (dot and not digits_after_dot):
+                    return False
+                e = True
+            case '-':
+                if minus or not e or digits_after_e:
+                    return False
+                minus = True
+            case _:
+                return False
+
+    return (
+        digits_before_dot
+        and (dot or e)
+        and not (dot and not digits_after_dot)
+        and not (e and not digits_after_e)
+    )
+
+
+class TokenizerState:
+    indent_level: int
+    dc: DiagnosticsCollector
+    ptr: byte*  # pointer into code, this is what the tokenizer is looking at, '\0' terminated
 
 
 def comment(state: TokenizerState*) -> None:
@@ -336,81 +410,6 @@ def name_or_keyword(state: TokenizerState*, next_token: Token*) -> None:
         next_token.kind = TokenKind.Keyword
     else:
         next_token.kind = TokenKind.Name
-
-# TODO(Jou): This exact function has been copy/pasted into a number of different
-# places. There's another one in URI handling of langserver. Move to stdlib...
-def hexdigit_value(c: byte) -> int:
-    if 'A' <= c and c <= 'F':
-        return 10 + (c - 'A')
-    if 'a' <= c and c <= 'f':
-        return 10 + (c - 'a')
-    if '0' <= c and c <= '9':
-        return c - '0'
-    return -1
-
-# This doesn't check if the value is too big to fit into whatever integer type.
-def is_valid_integer(slice: Slice[byte]) -> bool:
-    base = 10
-    if slice.len >= 2 and starts_with(slice.ptr, "0b"):
-        base = 2
-    if slice.len >= 2 and starts_with(slice.ptr, "0o"):
-        base = 8
-    if slice.len >= 2 and starts_with(slice.ptr, "0x"):
-        base = 16
-
-    if base != 10:
-        slice.ptr = &slice.ptr[2]
-        slice.len -= 2
-
-    for p = slice.ptr; p < slice.end(); p++:
-        v = hexdigit_value(*p)
-        if v == -1 or v >= base:
-            return False
-    return True
-
-def is_valid_double(slice: Slice[byte]) -> bool:
-    # See doc/compiler_internals/syntax-spec.md
-    #
-    # I verified the correctness of this function by asking an LLM to convert
-    # it to a DFA and then visualizing the DFA.
-
-    digits_before_dot = False
-    dot = False
-    digits_after_dot = False
-    minus = False
-    e = False
-    digits_after_e = False
-
-    for p = slice.ptr; p < slice.end(); p++:
-        match *p:
-            case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9':
-                if e:
-                    digits_after_e = True
-                elif dot:
-                    digits_after_dot = True
-                else:
-                    digits_before_dot = True
-            case '.':
-                if dot or e or not digits_before_dot:
-                    return False
-                dot = True
-            case 'e':
-                if e or not digits_before_dot or (dot and not digits_after_dot):
-                    return False
-                e = True
-            case '-':
-                if minus or not e or digits_after_e:
-                    return False
-                minus = True
-            case _:
-                return False
-
-    return (
-        digits_before_dot
-        and (dot or e)
-        and not (dot and not digits_after_dot)
-        and not (e and not digits_after_e)
-    )
 
 def number(state: TokenizerState*, next_token: Token*) -> None:
     *next_token = Token{slice = Slice[byte]{ptr = state.ptr}}
