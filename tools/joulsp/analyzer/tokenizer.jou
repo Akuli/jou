@@ -242,6 +242,9 @@ def is_valid_integer(slice: Slice[byte]) -> bool:
         slice.ptr = &slice.ptr[2]
         slice.len -= 2
 
+    if slice.len == 0 or (base == 10 and slice.len >= 2 and slice.ptr[0] == '0'):
+        return False
+
     for p = slice.ptr; p < slice.end(); p++:
         v = hexdigit_value(*p)
         if v == -1 or v >= base:
@@ -337,7 +340,13 @@ def string_or_byte(state: TokenizerState*, next_token: Token*) -> None:
     else:
         next_token.slice.set_end(state.ptr)
         next_token.kind = TokenKind.Error
-        state.dc.add_error(next_token.slice, "missing quote")  # TODO: improve error message
+        match quote:
+            case '"':
+                state.dc.add_error(next_token.slice, "missing \" to end the string")
+            case '\'':
+                state.dc.add_error(next_token.slice, "missing ' to end the byte literal")
+            case _:
+                assert False
 
 def operator(state: TokenizerState*, next_token: Token*) -> None:
     *next_token = Token{kind = TokenKind.Operator, slice = Slice[byte]{ptr = state.ptr}}
