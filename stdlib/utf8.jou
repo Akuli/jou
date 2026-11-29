@@ -55,6 +55,40 @@ def utf8_char_size(u: uint32) -> int:
     return -1  # too big, will never appear in text even if technically valid utf-8
 
 
+# Given only the first byte of a character (also known as the start byte),
+# utf8_length_by_start_byte[the byte] is the total number of bytes that the
+# character consists of, or -1 if no valid UTF-8 character has that first byte.
+@public
+global utf8_length_by_start_byte: int[256] = [
+    # This can be generated with Python:
+    #
+    #    lengths_by_start_byte = [-1] * 256
+    #    for i in range(0x110000):
+    #        if not (0xD800 <= i <= 0xDfff):
+    #            utf8 = chr(i).encode("utf-8")
+    #            assert lengths_by_start_byte[utf8[0]] in (-1, len(utf8))
+    #            lengths_by_start_byte[utf8[0]] = len(utf8)
+    #    print(lengths_by_start_byte)
+    #
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, 2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,
+    2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,
+    3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,
+    4,  4,  4,  4,  4,  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+]
+
+
 # Consumes one codepoint (character) from a UTF-8 string. For example, if
 # s = "örkki", then utf8_decode_char(&s) returns 246 (Unicode codepoint number
 # of the ö character) and advances s so that it appears as "rkki".
@@ -65,45 +99,47 @@ def utf8_char_size(u: uint32) -> int:
 #   -1          if the string starts with invalid UTF-8
 @public
 def utf8_decode_char(s: byte**) -> int32:
-    result: uint32
+    if **s == '\0':
+        return 0
 
-    start_byte = **s
-    if start_byte & 0b1000_0000 == 0:  # 0xxx xxxx = plain old ASCII
-        num_bytes = 1
-        result = start_byte
-    elif start_byte & 0b1110_0000 == 0b1100_0000:  # 110x xxxx = start of two-byte character
-        num_bytes = 2
-        result = start_byte & 0b0001_1111
-    elif start_byte & 0b1111_0000 == 0b1110_0000:  # 1110 xxxx = start of 3-byte character
-        num_bytes = 3
-        result = start_byte & 0b0000_1111
-    elif start_byte & 0b1111_1000 == 0b1111_0000:  # 1111 0xxx = start of 4-byte character
-        num_bytes = 4
-        result = start_byte & 0b0000_0111
-    else:
-        # invalid UTF-8: bad start byte
-        return -1
-
-    for i = 1; i < num_bytes; i++:
-        b = (*s)[i]
-        if not is_utf8_continuation(b):
-            # invalid UTF-8: bad continuation byte
+    num_bytes = utf8_length_by_start_byte[**s]
+    match num_bytes:
+        case -1:
+            # invalid UTF-8: bad start byte
             return -1
+        case 1:
+            # plain old ASCII
+            return *(*s)++
+        case _:
+            # Take the data bits from the start byte. Valid start bytes are:
+            #
+            # 0xxx xxxx = plain old ASCII
+            # 110x xxxx = start of two-byte character
+            # 1110 xxxx = start of 3-byte character
+            # 1111 0xxx = start of 4-byte character
+            #
+            # We only need to delete the initial 1's.
+            result: uint32 = **s & (0xff >> num_bytes)
 
-        result <<= 6
-        result |= b & 0b0011_1111  # get the 6 data bits from continuation byte
+            for i = 1; i < num_bytes; i++:
+                b = (*s)[i]
+                if not is_utf8_continuation(b):
+                    # invalid UTF-8: bad continuation byte
+                    return -1
+                # get the 6 data bits from continuation byte
+                result <<= 6
+                result |= b & 0b0011_1111
 
-    if utf8_char_size(result) != num_bytes:
-        # invalid UTF-8: overlong encoding or surrogate
-        #
-        # It is important to reject overlong encodings! Otherwise we have
-        # security problems, because there are multiple ways to represent
-        # the same string.
-        return -1
+            if utf8_char_size(result) != num_bytes:
+                # invalid UTF-8: overlong encoding or surrogate
+                #
+                # It is important to reject overlong encodings! Otherwise we have
+                # security problems, because there are multiple ways to represent
+                # the same string.
+                return -1
 
-    if **s != '\0':
-        *s = &(*s)[num_bytes]
-    return result as int32
+            *s = &(*s)[num_bytes]
+            return result as int32
 
 
 # Converts a codepoint (character) to a UTF-8 string. For example,
@@ -122,15 +158,25 @@ def utf8_encode_char(u: uint32) -> byte[5]:
 
     match utf8_char_size(u):
         case 1:
+            # 0xxx xxxx = plain old ASCII
             result[0] = u as byte
         case 2:
+            # 110x xxxx = start of two-byte character
+            # 10xx xxxx = continuation
             result[0] = (0b1100_0000 | (u >> 6)) as byte
             result[1] = (0b1000_0000 | (u & 0b0011_1111)) as byte
         case 3:
+            # 1110 xxxx = start of 3-byte character
+            # 10xx xxxx = continuation
+            # 10xx xxxx = continuation
             result[0] = (0b1110_0000 | (u >> 12)) as byte
             result[1] = (0b1000_0000 | ((u >> 6) & 0b0011_1111)) as byte
             result[2] = (0b1000_0000 | (u & 0b0011_1111)) as byte
         case 4:
+            # 1111 0xxx = start of 4-byte character
+            # 10xx xxxx = continuation
+            # 10xx xxxx = continuation
+            # 10xx xxxx = continuation
             result[0] = (0b1111_0000 | (u >> 18)) as byte
             result[1] = (0b1000_0000 | ((u >> 12) & 0b0011_1111)) as byte
             result[2] = (0b1000_0000 | ((u >> 6) & 0b0011_1111)) as byte
@@ -279,33 +325,25 @@ def string_to_windows(utf8_string: byte*, buf: uint16*, buf_size_in_16bit_units:
 
     while True:
         # Just like utf8_decode_char() but allows UTF-16 surrogates (0xD800 to 0xDFFF)
+        #
+        # I used a Python script to check that utf8_length_by_start_byte table
+        # would be the same if surrogates weren't banned.
         start_byte = *utf8_string++
+        num_bytes = utf8_length_by_start_byte[start_byte]
+
         codepoint: int
-
-        if start_byte & 0b1000_0000 == 0:  # 0xxx xxxx = plain old ASCII
-            num_bytes = 1
-            codepoint = start_byte
-        elif start_byte & 0b1110_0000 == 0b1100_0000:  # 110x xxxx = start of two-byte character
-            num_bytes = 2
-            codepoint = start_byte & 0b0001_1111
-        elif start_byte & 0b1111_0000 == 0b1110_0000:  # 1110 xxxx = start of 3-byte character
-            num_bytes = 3
-            codepoint = start_byte & 0b0000_1111
-        elif start_byte & 0b1111_1000 == 0b1111_0000:  # 1111 0xxx = start of 4-byte character
-            num_bytes = 4
-            codepoint = start_byte & 0b0000_0111
-        else:
-            num_bytes = 0
+        if num_bytes == -1:
             codepoint = -1  # invalid WTF-8: bad start byte
-
-        for i = 1; i < num_bytes; i++:
-            b = *utf8_string++
-            if not is_utf8_continuation(b):
-                # invalid WTF-8: bad continuation byte
-                codepoint = -1
-                break
-            codepoint <<= 6
-            codepoint |= b & 0b0011_1111  # get the 6 data bits from continuation byte
+        else:
+            codepoint = start_byte & (0xff >> num_bytes)
+            for i = 1; i < num_bytes; i++:
+                b = *utf8_string++
+                if not is_utf8_continuation(b):
+                    # invalid WTF-8: bad continuation byte
+                    codepoint = -1
+                    break
+                codepoint <<= 6
+                codepoint |= b & 0b0011_1111  # get the 6 data bits from continuation byte
 
         # Detect overlong encodings
         #
