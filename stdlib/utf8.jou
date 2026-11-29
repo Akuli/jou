@@ -98,48 +98,44 @@ global utf8_length_by_start_byte: int[256] = [
 #   0           if the string is empty (points at a '\0' end marker)
 #   -1          if the string starts with invalid UTF-8
 @public
-def utf8_decode_char(s: byte**) -> int32:
+def utf8_decode_char(s: byte**) -> int:
     if **s == '\0':
         return 0
 
     num_bytes = utf8_length_by_start_byte[**s]
-    match num_bytes:
-        case -1:
-            # invalid UTF-8: bad start byte
+    if num_bytes == -1:
+        # invalid UTF-8: bad start byte
+        return -1
+
+    # Take the data bits from the start byte. Valid start bytes are:
+    #
+    # 0xxx xxxx = plain old ASCII
+    # 110x xxxx = start of two-byte character
+    # 1110 xxxx = start of 3-byte character
+    # 1111 0xxx = start of 4-byte character
+    #
+    # We only need to delete the initial 1's.
+    result: uint32 = **s & (0xff >> num_bytes)
+
+    for i = 1; i < num_bytes; i++:
+        b = (*s)[i]
+        if not is_utf8_continuation(b):
+            # invalid UTF-8: bad continuation byte
             return -1
-        case 1:
-            # plain old ASCII
-            return *(*s)++
-        case _:
-            # Take the data bits from the start byte. Valid start bytes are:
-            #
-            # 0xxx xxxx = plain old ASCII
-            # 110x xxxx = start of two-byte character
-            # 1110 xxxx = start of 3-byte character
-            # 1111 0xxx = start of 4-byte character
-            #
-            # We only need to delete the initial 1's.
-            result: uint32 = **s & (0xff >> num_bytes)
+        # get the 6 data bits from continuation byte
+        result <<= 6
+        result |= b & 0b0011_1111
 
-            for i = 1; i < num_bytes; i++:
-                b = (*s)[i]
-                if not is_utf8_continuation(b):
-                    # invalid UTF-8: bad continuation byte
-                    return -1
-                # get the 6 data bits from continuation byte
-                result <<= 6
-                result |= b & 0b0011_1111
+    if utf8_char_size(result) != num_bytes:
+        # invalid UTF-8: overlong encoding or surrogate
+        #
+        # It is important to reject overlong encodings! Otherwise we have
+        # security problems, because there are multiple ways to represent
+        # the same string.
+        return -1
 
-            if utf8_char_size(result) != num_bytes:
-                # invalid UTF-8: overlong encoding or surrogate
-                #
-                # It is important to reject overlong encodings! Otherwise we have
-                # security problems, because there are multiple ways to represent
-                # the same string.
-                return -1
-
-            *s = &(*s)[num_bytes]
-            return result as int32
+    *s = &(*s)[num_bytes]
+    return result as int
 
 
 # Converts a codepoint (character) to a UTF-8 string. For example,
