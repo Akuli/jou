@@ -20,6 +20,7 @@ import "./jsonrpc.jou"
 import "./langserver_state.jou"
 import "./stdin_and_stdout.jou"
 import "./lsp_position.jou"
+import "./uri.jou"
 
 
 # TODO: don't republish if file already has the same diagnostics (use hash)
@@ -30,7 +31,10 @@ def publish_diagnostics(state: LangserverState*) -> None:
 
     for fp = state.analyzer_state.files.ptr; fp < state.analyzer_state.files.end(); fp++:
         file: AnalyzerFile* = *fp
+        if not file.is_jou_file:
+            continue
 
+        # TODO: not quite right?
         if file.content == NULL:
             continue
         content_slice = Slice[byte]{ptr = file.content, len = file.size as intnative}
@@ -42,8 +46,8 @@ def publish_diagnostics(state: LangserverState*) -> None:
         state.out.key("method").string("textDocument/publishDiagnostics")
         state.out.key("params").begin_object()
 
-        # FIXME: escaping!!!!!!!!!
-        snprintf(big_buffer, sizeof(big_buffer), "file://%s", file.path)
+        snprintf(big_buffer, sizeof(big_buffer), "%s", file.path)
+        path_to_uri(big_buffer, sizeof(big_buffer))
         state.out.key("uri").string(big_buffer)
         state.out.key("diagnostics").begin_array()
 

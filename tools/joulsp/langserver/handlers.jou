@@ -46,19 +46,16 @@ def id_to_json(jb: JSONBuilder*, id: RequestID) -> None:
         jb.number(id.number)
 
 
-def begin_result(jb: JSONBuilder*, id: RequestID) -> None:
-    id_to_json(jb.key("id"), id)
-    jb.key("result")
-
-
 def handle_initialize(state: LangserverState*, id: RequestID, params_json: byte*) -> None:
     client_caps = json_get(params_json, "capabilities")
     if client_caps == NULL:
         langserver_fail("received initialize without client capabilities")
     # TODO: use client capabilities for something?
 
-    begin_result(&state.out, id)
-    state.out.begin_object()
+    begin_jsonrpc_message(state)
+
+    id_to_json(state.out.key("id"), id)
+    state.out.key("result").begin_object()
 
     state.out.key("capabilities").begin_object()
 
@@ -74,13 +71,15 @@ def handle_initialize(state: LangserverState*, id: RequestID, params_json: byte*
     state.out.end_object()
 
     state.out.end_object()  # capabilities
-
     state.out.end_object()  # result
+    end_jsonrpc_message(state, True)
 
 
 def handle_shutdown(state: LangserverState*, id: RequestID) -> None:
-    begin_result(&state.out, id)
-    state.out.null()
+    begin_jsonrpc_message(state)
+    id_to_json(state.out.key("id"), id)
+    state.out.key("result").null()
+    end_jsonrpc_message(state, True)
 
 def handle_exit() -> None:
     # Spec says that exit status should be 1 if shutdown wasn't used, but we
@@ -191,6 +190,21 @@ def handle_textDocument_didClose(state: LangserverState*, params_json: byte*) ->
     assert file.error == NULL
     file.content = NULL
 
+    # Unpublish diagnostics, so that things like vscode errors pane don't show
+    # old errors forever even after the file is no longer exists
+    #
+    # TODO: This may need to be moved to another place eventually.
+    begin_jsonrpc_message(state)
+    state.out.key("method").string("textDocument/publishDiagnostics")
+    state.out.key("params").begin_object()
+    snprintf(big_buffer, sizeof(big_buffer), "%s", file.path)
+    path_to_uri(big_buffer, sizeof(big_buffer))
+    state.out.key("uri").string(big_buffer)
+    state.out.key("diagnostics").begin_array()
+    state.out.end_array()
+    state.out.end_object()
+    end_jsonrpc_message(state, True)
+
 
 def get_id(body_json: byte*) -> RequestID:
     id_json = json_get(body_json, "id")
@@ -236,6 +250,7 @@ def handle_request(state: LangserverState*, body_json: byte*) -> None:
             snprintf(big_buffer, sizeof(big_buffer), "received unknown request: %s", body_json)
             langserver_warning(big_buffer)
 
+            begin_jsonrpc_message(state)
             if json_get(body_json, "id") != NULL:
                 id_to_json(state.out.key("id"), get_id(body_json))
             state.out.key("error")
@@ -243,6 +258,7 @@ def handle_request(state: LangserverState*, body_json: byte*) -> None:
             state.out.key("code").number(-32601)
             state.out.key("message").string("Method not found")
             state.out.end_object()
+            end_jsonrpc_message(state, True)
 
 
 def handle_success_response(body_json: byte*) -> None:
@@ -267,9 +283,6 @@ def handle_jsonrpc_message(state: LangserverState*, body_string: byte*) -> None:
     if not json_equals_string(json_get(body_string, "jsonrpc"), "2.0"):
         langserver_fail("JSON doesn't specify jsonrpc \"2.0\"")
 
-    begin_jsonrpc_message(state)
-    old_len = state.out.output.len
-
     if json_get(body_string, "method") != NULL:
         handle_request(state, body_string)
     elif json_get(body_string, "result") != NULL:
@@ -279,5 +292,3 @@ def handle_jsonrpc_message(state: LangserverState*, body_string: byte*) -> None:
     else:
         langserver_warning("JSON is not a jsonrpc 2.0 request, success result, or error result")
         return
-
-    end_jsonrpc_message(state, state.out.output.len > old_len)

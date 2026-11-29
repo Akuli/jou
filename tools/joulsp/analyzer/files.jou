@@ -1,4 +1,5 @@
 import "stdlib/assert.jou"
+import "stdlib/ascii.jou"
 import "stdlib/io.jou"
 import "stdlib/mem.jou"
 import "stdlib/str.jou"
@@ -45,6 +46,17 @@ def find_analyzer_file(state: AnalyzerState*, path: byte*) -> AnalyzerFile*:
     return NULL
 
 
+def ends_with_ignore_case(s: byte*, suffix: byte*) -> bool:
+    if strlen(s) < strlen(suffix):
+        return False
+    s = &s[strlen(s) - strlen(suffix)]
+
+    for i = 0; suffix[i] != '\0'; i++:
+        if not (s[i] == suffix[i] or (is_ascii_letter(suffix[i]) and s[i] == suffix[i] ^ 32)):
+            return False
+    return True
+
+
 # Returned pointer stays stable for a pretty long time
 @public
 def find_or_create_analyzer_file(state: AnalyzerState*, path: byte*) -> AnalyzerFile*:
@@ -54,12 +66,10 @@ def find_or_create_analyzer_file(state: AnalyzerState*, path: byte*) -> Analyzer
 
     temp = Allocator{}
     file: AnalyzerFile* = temp.alloc(sizeof(*file))
-    *file = AnalyzerFile{allocator = temp, size = -1, mtime_ns = -1}
+    *file = AnalyzerFile{allocator = temp, size = -1, mtime_ns = -1, is_jou_file = ends_with_ignore_case(path, ".jou")}
     # After this point, the allocator must be accessed through file.allocator.
 
     file.path = file.allocator.strdup(path)
-    strcpy(file.path, path)
-
     file.allocator_checkpoint = file.allocator.bytes_allocated
 
     state.files.append(file)
