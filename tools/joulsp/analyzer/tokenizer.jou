@@ -111,10 +111,9 @@ def is_keyword(slice: Slice[byte]) -> bool:
 
 
 class TokenizerState:
+    indent_level: int
     dc: DiagnosticsCollector
-    code: Slice[byte]  # there's always '\0' just after the end of this slice
-    ptr: byte*  # pointer into code, this is what the tokenizer is looking at
-    tokens: Slice[Token]
+    ptr: byte*  # pointer into code, this is what the tokenizer is looking at, '\0' terminated
 
 
 def detect_banned_unicode_whitespace_character(codepoint: int) -> byte*:
@@ -228,20 +227,77 @@ def looks_like_identifier(b: byte) -> bool:
 
 
 def comment(state: TokenizerState*) -> None:
+    assert *state.ptr == '#'
     while *state.ptr != '\0' and *state.ptr != '\n':
         state.ptr++
 
-def newline(state: TokenizerState*, next_token: Token*) -> bool:
+# This accesses the tokens directly, because this may create multiple tokens at
+# the same location.
+def handle_indentation(state: TokenizerState*, tokens: Slice[Token]*, allocator: Allocator*) -> None:
+    assert tokens.len == 0 or tokens.end()[-1].kind == TokenKind.Newline
+
+    # Go to start of next line that isn't blank or comment-only, for two reasons:
+    #   - Delete duplicate newlines
+    #   - Set location of indent/dedent tokens as it should be
+    while True:
+        p = state.ptr
+        while *p == ' ' or *p == '\r':
+            p++
+        if *p == '#':
+            while *p != '\n' and *p != '\0':
+                p++
+        if *p == '\n':
+            state.ptr = &p[1]
+        else:
+            break
+
+    # Find out what indentation level we are entering
+    n = strspn(state.ptr, " ") as int
+    if state.ptr[n] == '\0':
+        # End of file when last line has whitespace/comments but no trailing
+        # newline character
+        n = 0
+
+    if n % 4 == 0:
+        if tokens.len == 0 and n != 0:
+            state.dc.add_error(Slice[byte]{ptr = state.ptr, len = n}, "first line of code cannot be indented")
+
+        # Create indent tokens
+        while state.indent_level < n:
+            tokens.append(allocator, Token{kind = TokenKind.Indent, slice = Slice[byte]{ptr = &state.ptr[state.indent_level], len = 4}})
+            state.indent_level += 4
+
+        # Create dedent tokens
+        if state.indent_level > n:
+            if n == 0:
+                # We dedent all the way to column zero. Use previous newline's
+                # location for the dedents, so that we at least have something
+                # that is visible (not zero-length).
+                assert tokens.len > 0
+                assert tokens.end()[-1].kind == TokenKind.Newline
+                dedent_slice = tokens.end()[-1].slice
+            else:
+                dedent_slice = Slice[byte]{ptr = state.ptr, len = n}
+            while state.indent_level > n:
+                tokens.append(allocator, Token{kind = TokenKind.Dedent, slice = dedent_slice})
+                state.indent_level -= 4
+
+        assert state.indent_level == n
+
+    else:
+        state.dc.add_error(Slice[byte]{ptr = state.ptr, len = n}, "indentation must be a multiple of 4 spaces")
+        tokens.append(allocator, Token{kind = TokenKind.Error, slice = Slice[byte]{ptr = state.ptr, len = n}})
+
+    state.ptr = &state.ptr[n]
+
+def newline(state: TokenizerState*, next_token: Token*) -> None:
     assert *state.ptr == '\n'
     *next_token = Token{kind = TokenKind.Newline, slice = Slice[byte]{ptr = state.ptr++, len = 1}}
-
-    # Ignore newlines at the start of the file or after another newline
-    return state.tokens.len > 0 and state.tokens.end()[-1].kind != TokenKind.Newline
 
 def decorator(state: TokenizerState*, next_token: Token*) -> None:
     assert *state.ptr == '@'
 
-    *next_token = Token{kind = TokenKind.Newline, slice = Slice[byte]{ptr = state.ptr++}}
+    *next_token = Token{kind = TokenKind.Decorator, slice = Slice[byte]{ptr = state.ptr++}}
     while looks_like_identifier(*state.ptr):
         state.ptr++
     next_token.slice.set_end(state.ptr)
@@ -458,6 +514,11 @@ def bad_byte(state: TokenizerState*, next_token: Token*) -> None:
 
 @public
 def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allocator*) -> Token*:
+    # There should be a zero byte after the code. That is used to check for end
+    # once we confirm there are no zero bytes inside.
+    assert code.ptr != NULL
+    assert *code.end() == '\0'
+
     state = TokenizerState{
         dc = DiagnosticsCollector{
             # TODO: use a different allocator for diagnostics and the tokens?
@@ -467,8 +528,14 @@ def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allo
         },
         ptr = code.ptr,
     }
+    tokens = Slice[Token]{}
+
+    handle_indentation(&state, &tokens, allocator)
 
     if simple_file_content_checks(code, &state.dc):
+        # Should be no zero bytes inside
+        assert strlen(state.ptr) == code.len
+
         while *state.ptr != '\0':
             next_token = Token{}
             assert next_token.kind == TokenKind.EndOfFile
@@ -491,9 +558,7 @@ def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allo
                     state.ptr++
                     continue
                 case '\n':
-                    if not newline(&state, &next_token):
-                        assert state.ptr > prev_ptr
-                        continue
+                    newline(&state, &next_token)
                 case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9':
                     number(&state, &next_token)
                 case (
@@ -513,7 +578,19 @@ def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allo
             assert state.ptr > prev_ptr
 
             assert next_token.kind != TokenKind.EndOfFile
-            state.tokens.append(allocator, next_token)
+            tokens.append(allocator, next_token)
 
-    state.tokens.append(allocator, Token{kind = TokenKind.EndOfFile, slice = Slice[byte]{ptr = code.end()}})
-    return state.tokens.ptr
+            if next_token.kind == TokenKind.Newline:
+                handle_indentation(&state, &tokens, allocator)
+
+        if state.indent_level > 0:
+            # There's no trailing newline at the end of the file. Let's pretend
+            # that there is, so that it's easier to parse: a statement always
+            # ends with a newline or matching indent/dedent.
+            assert tokens.len > 0
+            assert tokens.end()[-1].kind != TokenKind.Newline
+            tokens.append(allocator, Token{kind = TokenKind.Newline, slice = tokens.end()[-1].slice})
+            handle_indentation(&state, &tokens, allocator)
+
+    tokens.append(allocator, Token{kind = TokenKind.EndOfFile, slice = Slice[byte]{ptr = code.end()}})
+    return tokens.ptr
