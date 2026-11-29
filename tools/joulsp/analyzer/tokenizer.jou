@@ -1,0 +1,519 @@
+import "stdlib/assert.jou"
+import "stdlib/intnative.jou"
+import "stdlib/ascii.jou"
+import "stdlib/str.jou"
+import "stdlib/utf8.jou"
+
+import "../allocator.jou"
+import "./analyzer_state.jou"
+import "./diagnostics.jou"
+import "./token.jou"
+import "../big_buffer.jou"
+
+
+# This seems to trick the compiler to optimize better.
+@inline
+def load(mem: byte*, n: int) -> uint64:
+    assert n <= 8  # must fit into uint64
+    # little-endian order to hopefully optimize nicely
+    result: uint64 = 0
+    for i = 0; i < n; i++:
+        result |= (mem[i] as uint64) << (8*i)
+    return result
+
+# This function is performance critical!
+def is_keyword(slice: Slice[byte]) -> bool:
+    # See also: tests/should_succeed/keywords.jou
+    match slice.len:
+        case 2:
+            return (
+                load(slice.ptr, 2) == load("as", 2)
+                or load(slice.ptr, 2) == load("if", 2)
+                or load(slice.ptr, 2) == load("or", 2)
+            )
+        case 3:
+            return (
+                load(slice.ptr, 3) == load("and", 3)
+                or load(slice.ptr, 3) == load("def", 3)
+                or load(slice.ptr, 3) == load("for", 3)
+                or load(slice.ptr, 3) == load("int", 3)
+                or load(slice.ptr, 3) == load("not", 3)
+            )
+        case 4:
+            return (
+                load(slice.ptr, 4) == load("bool", 4)
+                or load(slice.ptr, 4) == load("byte", 4)
+                or load(slice.ptr, 4) == load("case", 4)
+                or load(slice.ptr, 4) == load("elif", 4)
+                or load(slice.ptr, 4) == load("else", 4)
+                or load(slice.ptr, 4) == load("enum", 4)
+                or load(slice.ptr, 4) == load("int8", 4)
+                or load(slice.ptr, 4) == load("link", 4)
+                or load(slice.ptr, 4) == load("None", 4)
+                or load(slice.ptr, 4) == load("NULL", 4)
+                or load(slice.ptr, 4) == load("pass", 4)
+                or load(slice.ptr, 4) == load("self", 4)
+                or load(slice.ptr, 4) == load("True", 4)
+                or load(slice.ptr, 4) == load("void", 4)
+                or load(slice.ptr, 4) == load("with", 4)
+            )
+        case 5:
+            return (
+                load(slice.ptr, 5) == load("break", 5)
+                or load(slice.ptr, 5) == load("class", 5)
+                or load(slice.ptr, 5) == load("const", 5)
+                or load(slice.ptr, 5) == load("False", 5)
+                or load(slice.ptr, 5) == load("float", 5)
+                or load(slice.ptr, 5) == load("int16", 5)
+                or load(slice.ptr, 5) == load("int32", 5)
+                or load(slice.ptr, 5) == load("int64", 5)
+                or load(slice.ptr, 5) == load("match", 5)
+                or load(slice.ptr, 5) == load("uint8", 5)
+                or load(slice.ptr, 5) == load("union", 5)
+                or load(slice.ptr, 5) == load("while", 5)
+            )
+        case 6:
+            return (
+                load(slice.ptr, 6) == load("assert", 6)
+                or load(slice.ptr, 6) == load("double", 6)
+                or load(slice.ptr, 6) == load("global", 6)
+                or load(slice.ptr, 6) == load("import", 6)
+                or load(slice.ptr, 6) == load("return", 6)
+                or load(slice.ptr, 6) == load("sizeof", 6)
+                or load(slice.ptr, 6) == load("uint16", 6)
+                or load(slice.ptr, 6) == load("uint32", 6)
+                or load(slice.ptr, 6) == load("uint64", 6)
+            )
+        case 7:
+            return (
+                load(slice.ptr, 7) == load("declare", 7)
+                or load(slice.ptr, 7) == load("funcptr", 7)
+                or load(slice.ptr, 7) == load("typedef", 7)
+            )
+        case 8:
+            return (
+                load(slice.ptr, 8) == load("continue", 8)
+                or load(slice.ptr, 8) == load("noreturn", 8)
+            )
+        case 9:
+            # These don't fit into uint64
+            return starts_with(slice.ptr, "array_end")
+        case 10:
+            return starts_with(slice.ptr, "enum_count")
+        case 11:
+            return starts_with(slice.ptr, "array_count")
+        case 15:
+            return starts_with(slice.ptr, "embed_text_file")
+        case 17:
+            return starts_with(slice.ptr, "embed_binary_file")
+        case _:
+            return False
+
+
+class TokenizerState:
+    dc: DiagnosticsCollector
+    code: Slice[byte]  # there's always '\0' just after the end of this slice
+    ptr: byte*  # pointer into code, this is what the tokenizer is looking at
+    tokens: Slice[Token]
+
+
+def detect_banned_unicode_whitespace_character(codepoint: int) -> byte*:
+    # Ban all UTF-8 whitespace characters (longest one is 3 bytes)
+    # Python code used to generate this:
+    #
+    #    import unicodedata
+    #    for x in range(128, 0x110000):  # 128 to skip ascii, chr(0x110000) errors
+    #        if chr(x).isspace():
+    #            try:
+    #                name = unicodedata.name(chr(x))
+    #            except ValueError:
+    #                name = "???"
+    #            print('BadChar{codepoint = %#08x, name = "%s"},' % (x, name))
+    match codepoint:
+        case 0x00000085:
+            return "NEXT LINE (NEL)"
+        case 0x000000a0:
+            return "NO-BREAK SPACE"
+        case 0x00001680:
+            return "OGHAM SPACE MARK"
+        case 0x00002000:
+            return "EN QUAD"
+        case 0x00002001:
+            return "EM QUAD"
+        case 0x00002002:
+            return "EN SPACE"
+        case 0x00002003:
+            return "EM SPACE"
+        case 0x00002004:
+            return "THREE-PER-EM SPACE"
+        case 0x00002005:
+            return "FOUR-PER-EM SPACE"
+        case 0x00002006:
+            return "SIX-PER-EM SPACE"
+        case 0x00002007:
+            return "FIGURE SPACE"
+        case 0x00002008:
+            return "PUNCTUATION SPACE"
+        case 0x00002009:
+            return "THIN SPACE"
+        case 0x0000200a:
+            return "HAIR SPACE"
+        case 0x00002028:
+            return "LINE SEPARATOR"
+        case 0x00002029:
+            return "PARAGRAPH SEPARATOR"
+        case 0x0000202f:
+            return "NARROW NO-BREAK SPACE"
+        case 0x0000205f:
+            return "MEDIUM MATHEMATICAL SPACE"
+        case 0x00003000:
+            return "IDEOGRAPHIC SPACE"
+        case _:
+            return NULL
+
+
+def simple_file_content_checks(code: Slice[byte], dc: DiagnosticsCollector*) -> bool:
+    lineno = 1
+
+    assert *code.end() == '\0'  # used when dealing with invalid UTF-8
+
+    ptr = code.ptr
+    while ptr < code.end():
+        if *ptr == '\r' and ptr[1] != '\n':
+            dc.add_error(
+                Slice[byte]{ptr = ptr, len = 1},
+                "Jou file contains a CR byte ('\\r') that isn't a part of a CRLF line ending",
+            )
+        if *ptr == '\t':
+            dc.add_error(
+                Slice[byte]{ptr = ptr, len = 1},
+                "Jou files cannot contain tab characters (use 4 spaces for indentation)",
+            )
+        if *ptr == '\0':
+            dc.add_error(
+                Slice[byte]{ptr = ptr, len = 1},
+                "Jou files cannot contain zero bytes",
+            )
+            # Stop now for two reasons:
+            #   - Simplifies the rest of the tokenizer, it can rely on '\0' to mark end
+            #   - User is likely trying to feed a binary file as source code
+            return False
+        if *ptr == '\n':
+            lineno++
+
+        old_ptr = ptr
+        codepoint = utf8_decode_char(&ptr)
+        if codepoint == -1:
+            len = 1
+            while len < 4 and utf8_length_by_start_byte[ptr[len]] == -1:
+                len++
+            dc.add_error(
+                Slice[byte]{ptr = ptr, len = len},
+                "Jou file contains invalid UTF-8",
+            )
+            # This is serious enough error to stop entirely IMO, it's likely a
+            # random binary file or something
+            return False
+
+        bad_char_name = detect_banned_unicode_whitespace_character(codepoint)
+        if bad_char_name != NULL:
+            snprintf(big_buffer, sizeof(big_buffer), "source file contains Unicode whitespace character U+%08X %s", codepoint, bad_char_name)
+            dc.add_error(Slice[byte]{ptr = old_ptr, len = (ptr as intnative) - (old_ptr as intnative)}, big_buffer)
+
+    return True
+
+
+def looks_like_identifier(b: byte) -> bool:
+    return b >= 128 or is_ascii_letter(b) or is_ascii_digit(b) or b == '_'
+
+
+def comment(state: TokenizerState*) -> None:
+    while *state.ptr != '\0' and *state.ptr != '\n':
+        state.ptr++
+
+def newline(state: TokenizerState*, next_token: Token*) -> bool:
+    assert *state.ptr == '\n'
+    *next_token = Token{kind = TokenKind.Newline, slice = Slice[byte]{ptr = state.ptr++, len = 1}}
+
+    # Ignore newlines at the start of the file or after another newline
+    return state.tokens.len > 0 and state.tokens.end()[-1].kind != TokenKind.Newline
+
+def decorator(state: TokenizerState*, next_token: Token*) -> None:
+    assert *state.ptr == '@'
+
+    *next_token = Token{kind = TokenKind.Newline, slice = Slice[byte]{ptr = state.ptr++}}
+    while looks_like_identifier(*state.ptr):
+        state.ptr++
+    next_token.slice.set_end(state.ptr)
+
+# At this point we only figure out where strings end. For error messages when
+# someone tries to use single quotes for 'a string', it's easiest to treat
+# those as strings for now and interpret them later.
+def string_or_byte(state: TokenizerState*, next_token: Token*) -> None:
+    next_token.slice.ptr = state.ptr
+
+    quote = *state.ptr++
+    assert quote == '"' or quote == '\''
+    next_token.kind = TokenKind.String if quote == '"' else TokenKind.Byte
+
+    # TODO: test backslash at end of file without anything (not even newline) after it
+    while *state.ptr != '\0' and *state.ptr != '\n' and *state.ptr != quote:
+        c = *state.ptr++
+        if c == '\\' and *state.ptr != '\0':
+            state.ptr++  # ignore byte just after backslash
+
+    if *state.ptr == quote:
+        next_token.slice.set_end(++state.ptr)
+    else:
+        next_token.slice.set_end(state.ptr)
+        next_token.kind = TokenKind.Error
+        state.dc.add_error(next_token.slice, "missing quote")  # TODO: improve error message
+
+def operator(state: TokenizerState*, next_token: Token*) -> None:
+    *next_token = Token{kind = TokenKind.Operator, slice = Slice[byte]{ptr = state.ptr}}
+    error: byte* = NULL
+
+    # Please update the syntax documentation if you add new operators.
+    # Longer operators are first, so that '==' does not tokenize as '=' '='
+    if (
+        starts_with(state.ptr, "<<=")
+        or starts_with(state.ptr, ">>=")
+        or starts_with(state.ptr, "//=")
+        or starts_with(state.ptr, "...")
+        or starts_with(state.ptr, "===")
+        or starts_with(state.ptr, "!==")
+    ):
+        next_token.slice.len = 3
+        if starts_with(state.ptr, "===") or starts_with(state.ptr, "!=="):
+            # TODO: fix error message
+            state.dc.add_error(next_token.slice, "its not javascript bruh")
+            next_token.kind = TokenKind.Error
+    elif (
+        starts_with(state.ptr, "==")
+        or starts_with(state.ptr, "!=")
+        or starts_with(state.ptr, "->")
+        or starts_with(state.ptr, "<=")
+        or starts_with(state.ptr, ">=")
+        or starts_with(state.ptr, "++")
+        or starts_with(state.ptr, "--")
+        or starts_with(state.ptr, "+=")
+        or starts_with(state.ptr, "-=")
+        or starts_with(state.ptr, "*=")
+        or starts_with(state.ptr, "/=")
+        or starts_with(state.ptr, "%=")
+        or starts_with(state.ptr, "&=")
+        or starts_with(state.ptr, "|=")
+        or starts_with(state.ptr, "^=")
+        or starts_with(state.ptr, "<<")
+        or starts_with(state.ptr, ">>")
+        or starts_with(state.ptr, "//")
+        or starts_with(state.ptr, "&&")
+        or starts_with(state.ptr, "||")
+    ):
+        next_token.slice.len = 2
+        if starts_with(state.ptr, "&&") or starts_with(state.ptr, "||"):
+            # TODO: fix error message
+            state.dc.add_error(next_token.slice, "its not C bruh")
+            next_token.kind = TokenKind.Error
+    else:
+        next_token.slice.len = 1
+
+    state.ptr = next_token.slice.end()
+
+# TODO: indentation tokens
+def space(state: TokenizerState*) -> None:
+    assert *state.ptr == ' '
+    state.ptr++
+
+def name_or_keyword(state: TokenizerState*, next_token: Token*) -> None:
+    *next_token = Token{slice = Slice[byte]{ptr = state.ptr}}
+
+    assert not is_ascii_digit(*state.ptr)
+    assert looks_like_identifier(*state.ptr)
+    while looks_like_identifier(*state.ptr):
+        state.ptr++
+    next_token.slice.set_end(state.ptr)
+
+    # TODO: max length check and error, here or later? or not at all?
+
+    if is_keyword(next_token.slice):
+        next_token.kind = TokenKind.Keyword
+    else:
+        next_token.kind = TokenKind.Name
+
+
+# TODO(Jou): This exact function has been copy/pasted into a number of different
+# places. There's another one in URI handling of langserver. Move to stdlib...
+def hexdigit_value(c: byte) -> int:
+    if 'A' <= c and c <= 'F':
+        return 10 + (c - 'A')
+    if 'a' <= c and c <= 'f':
+        return 10 + (c - 'a')
+    if '0' <= c and c <= '9':
+        return c - '0'
+    return -1
+
+
+# This doesn't check if the value is too big to fit into whatever integer type.
+def is_valid_integer(slice: Slice[byte]) -> bool:
+    base = 10
+    if slice.len >= 2 and starts_with(slice.ptr, "0b"):
+        base = 2
+    if slice.len >= 2 and starts_with(slice.ptr, "0o"):
+        base = 8
+    if slice.len >= 2 and starts_with(slice.ptr, "0x"):
+        base = 16
+
+    if base != 10:
+        slice.ptr = &slice.ptr[2]
+        slice.len -= 2
+
+    for p = slice.ptr; p < slice.end(); p++:
+        v = hexdigit_value(*p)
+        if v == -1 or v >= base:
+            return False
+    return True
+
+def is_valid_double(slice: Slice[byte]) -> bool:
+    # See doc/compiler_internals/syntax-spec.md
+    #
+    # I verified the correctness of this function by asking an LLM to convert
+    # it to a DFA and then visualizing the DFA.
+
+    digits_before_dot = False
+    dot = False
+    digits_after_dot = False
+    minus = False
+    e = False
+    digits_after_e = False
+
+    for p = slice.ptr; p < slice.end(); p++:
+        match *p:
+            case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9':
+                if e:
+                    digits_after_e = True
+                elif dot:
+                    digits_after_dot = True
+                else:
+                    digits_before_dot = True
+            case '.':
+                if dot or e or not digits_before_dot:
+                    return False
+                dot = True
+            case 'e':
+                if e or not digits_before_dot or (dot and not digits_after_dot):
+                    return False
+                e = True
+            case '-':
+                if minus or not e or digits_after_e:
+                    return False
+                minus = True
+            case _:
+                return False
+
+    return (
+        digits_before_dot
+        and (dot or e)
+        and not (dot and not digits_after_dot)
+        and not (e and not digits_after_e)
+    )
+
+def number(state: TokenizerState*, next_token: Token*) -> None:
+    *next_token = Token{slice = Slice[byte]{ptr = state.ptr}}
+
+    assert is_ascii_digit(*state.ptr)
+    state.ptr++
+    while (
+        looks_like_identifier(*state.ptr)
+        or *state.ptr == '.'
+        # Here we can safely look backwards because first digit was already skipped.
+        or (*state.ptr == '-' and state.ptr[-1] == 'e')
+    ):
+        state.ptr++
+
+    next_token.slice.set_end(state.ptr)
+
+    # This is fully validated here, because it's not clear whether "2bad" is
+    # intended to be a number (missing 0x in front?) or a variable name, and I
+    # want an error message that doesn't claim either.
+    if is_valid_integer(next_token.slice):
+        next_token.kind = TokenKind.Integer
+    elif is_valid_double(next_token.slice):
+        next_token.kind = TokenKind.Double
+    else:
+        next_token.kind = TokenKind.Error
+        snprintf(big_buffer, sizeof(big_buffer), "invalid number or variable name \"%.*s\"", next_token.slice.len as int, next_token.slice.ptr)
+        state.dc.add_error(next_token.slice, big_buffer)
+
+
+def bad_byte(state: TokenizerState*, next_token: Token*) -> None:
+    if is_ascii_printable(*state.ptr):
+        snprintf(big_buffer, sizeof(big_buffer), "unexpected byte '%c' (%#02x)", *state.ptr, *state.ptr)
+    else:
+        snprintf(big_buffer, sizeof(big_buffer), "unexpected byte %#02x", *state.ptr)
+
+    *next_token = Token{kind = TokenKind.Error, slice = Slice[byte]{ptr = state.ptr++, len = 1}}
+    state.dc.add_error(next_token.slice, big_buffer)
+
+
+@public
+def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allocator*) -> Token*:
+    state = TokenizerState{
+        dc = DiagnosticsCollector{
+            # TODO: use a different allocator for diagnostics and the tokens?
+            allocator = allocator,
+            out = diagnostics,
+            file_content_start = code.ptr,
+        },
+        ptr = code.ptr,
+    }
+
+    if simple_file_content_checks(code, &state.dc):
+        while *state.ptr != '\0':
+            next_token = Token{}
+            assert next_token.kind == TokenKind.EndOfFile
+
+            prev_ptr = state.ptr
+            match *state.ptr:
+                case '#':
+                    comment(&state)
+                    assert state.ptr > prev_ptr
+                    continue
+                case '@':
+                    decorator(&state, &next_token)
+                case ' ':
+                    space(&state)
+                    assert state.ptr > prev_ptr
+                    continue
+                case '"' | '\'':
+                    string_or_byte(&state, &next_token)
+                case '\r':
+                    state.ptr++
+                    continue
+                case '\n':
+                    if not newline(&state, &next_token):
+                        assert state.ptr > prev_ptr
+                        continue
+                case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9':
+                    number(&state, &next_token)
+                case (
+                    '=' | '<' | '>' | '!' | '.' | ',' | '(' | ')' | '[' | ']' | '{' | '}'
+                    | ';' | ':' | '+' | '-' | '*' | '/' | '&' | '%' | '|' | '^' | '~'
+                ):
+                    operator(&state, &next_token)
+                case _:
+                    if looks_like_identifier(*state.ptr):
+                        name_or_keyword(&state, &next_token)
+                    else:
+                        bad_byte(&state, &next_token)
+
+            # If this fails, you forgot to consume at least one byte. Without
+            # this assert, the parser would get stuck in an infinite loop and
+            # eat all your RAM. Yum yum indeed.
+            assert state.ptr > prev_ptr
+
+            assert next_token.kind != TokenKind.EndOfFile
+            state.tokens.append(allocator, next_token)
+
+    state.tokens.append(allocator, Token{kind = TokenKind.EndOfFile, slice = Slice[byte]{ptr = code.end()}})
+    return state.tokens.ptr

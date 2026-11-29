@@ -1,0 +1,63 @@
+import "stdlib/str.jou"
+import "stdlib/io.jou"
+
+import "../allocator.jou"
+
+
+@public
+enum TokenKind:
+    # Marks the end of an array of tokens. Useful so you can always index one
+    # element past any other token.
+    #
+    # First, so that this is zero and can also be used to detect forgetting to
+    # set the token kind.
+    EndOfFile
+
+    # This means that an error message has been produced, and you probably
+    # shouldn't show more errors about however this token is used.
+    Error
+
+    Byte        # 'a'
+    Integer     # 123
+    Double      # 12.34 (never negative)
+    String      # "hello"
+    Name        # foo
+    Keyword     # import
+    Decorator   # @public
+    Newline
+    Indent
+    Dedent
+    Operator    # + - * / . : ( ) -> and many others
+
+global TOKEN_KIND_NAMES: byte*[enum_count(TokenKind)] = [
+    "EndOfFile",
+    "Error",
+    "Byte",
+    "Integer",
+    "Double",
+    "String",
+    "Name",
+    "Keyword",
+    "Decorator",
+    "Newline",
+    "Indent",
+    "Dedent",
+    "Operator",
+]
+
+
+@public
+class Token:
+    kind: TokenKind
+    slice: Slice[byte]
+
+    @public
+    def debug_string(self) -> byte[100]:
+        result: byte[100]
+        snprintf(result, sizeof(result), "%s(%.*s)", TOKEN_KIND_NAMES[self.kind as int], self.slice.len as int, self.slice.ptr)
+        return result
+
+    @public
+    def print(self) -> None:
+        s = self.debug_string()
+        fprintf(get_stderr(), "%s\n", s)

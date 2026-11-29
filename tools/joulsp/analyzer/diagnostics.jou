@@ -1,0 +1,29 @@
+import "stdlib/assert.jou"
+import "stdlib/intnative.jou"
+
+import "../allocator.jou"
+import "./analyzer_state.jou"
+
+
+@public
+class DiagnosticsCollector:
+    allocator: Allocator*
+    out: Slice[Diagnostic]*
+    file_content_start: byte*  # for converting pointers into byte offsets that remain good if file content is freed
+
+    @public
+    def add_error(self, slice: Slice[byte], text: byte*) -> None:
+        assert self.allocator != NULL
+        assert self.file_content_start != NULL
+        assert self.out != NULL
+
+        assert slice.ptr >= self.file_content_start
+        assert slice.len > 0  # TODO: is it possible to do zero-width errors in langserver? Not sure.
+        assert text != NULL
+
+        diag = Diagnostic{
+            start_offset = ((slice.ptr as intnative) - (self.file_content_start as intnative)) as int,
+            end_offset = ((slice.end() as intnative) - (self.file_content_start as intnative)) as int,
+            text = self.allocator.strdup(text),
+        }
+        self.out.append(self.allocator, diag)

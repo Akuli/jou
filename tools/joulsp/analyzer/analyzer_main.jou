@@ -1,33 +1,12 @@
 import "stdlib/list.jou"
-import "stdlib/limits.jou"
+import "stdlib/io.jou"
 import "stdlib/intnative.jou"
-import "stdlib/str.jou"
 import "stdlib/assert.jou"
 
 import "../allocator.jou"
+import "./token.jou"
 import "./analyzer_state.jou"
-
-
-def add_diagnostic(
-    state: AnalyzerState*,
-    file: AnalyzerFile*,
-    slice: Slice[byte],
-    text: byte*,
-) -> None:
-    assert slice.len > 0
-    assert slice.ptr >= file.content
-    assert slice.end() <= &file.content[file.size]
-
-    if (slice.end() as intnative) - (file.content as intnative) > INT32_MAX:
-        # source file bigger than 2GB?...lol
-        return
-
-    diag = Diagnostic{
-        start_offset = ((slice.ptr as intnative) - (file.content as intnative)) as int,
-        end_offset = ((slice.end() as intnative) - (file.content as intnative)) as int,
-        text = state.analyze_allocator.strdup(text),
-    }
-    file.diagnostics.append(&state.analyze_allocator, diag)
+import "./tokenizer.jou"
 
 
 @public
@@ -48,7 +27,16 @@ def analyze(state: AnalyzerState*) -> None:
 
         assert file.content != NULL
 
-        # TODO: do better analyzing than looking for string "caca"
-        for p = file.content; p < &file.content[file.size]; p++:
-            if starts_with(p, "caca"):
-                add_diagnostic(state, file, Slice[byte]{ptr=p, len=4}, "märkää kakkaa")
+        # TODO: don't tokenize every jou file every time
+        tokens = tokenize(
+            Slice[byte]{ptr = file.content, len = file.size as intnative},
+            &file.diagnostics,
+            &state.analyze_allocator,
+        )
+
+        fprintf(get_stderr(), "--- Tokens for %s ---\n", file.path)
+        for t = tokens; ; t++:
+            t.print()
+            if t.kind == TokenKind.EndOfFile:
+                break
+        fprintf(get_stderr(), "\n")
