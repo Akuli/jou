@@ -112,6 +112,9 @@ def handle_textDocument_didOpen(state: LangserverState*, params_json: byte*) -> 
     # TODO(Jou): what if file contains '\0' byte? Ideally there would be a
     #            variant of json_to_string() that handles them properly.
     file_content = json_to_string(json_get(json_get(params_json, "textDocument"), "text"))
+    if file_content == NULL:
+        langserver_fail("could not read file content from textDocument/didOpen params")
+
     set_analyzer_file_content(
         &state.analyzer_state,
         file,
