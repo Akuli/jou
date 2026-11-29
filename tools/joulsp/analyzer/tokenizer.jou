@@ -530,11 +530,11 @@ def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allo
     }
     tokens = Slice[Token]{}
 
-    handle_indentation(&state, &tokens, allocator)
-
     if simple_file_content_checks(code, &state.dc):
         # Should be no zero bytes inside
         assert strlen(state.ptr) == code.len
+
+        handle_indentation(&state, &tokens, allocator)
 
         while *state.ptr != '\0':
             next_token = Token{}
