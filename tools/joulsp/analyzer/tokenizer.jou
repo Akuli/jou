@@ -559,7 +559,8 @@ def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allo
                     continue
                 case '"' | '\'':
                     string_or_byte(&state, &next_token)
-                case '\r':
+                case '\r' | '\t':
+                    # These are handled elsewhere
                     state.ptr++
                     continue
                 case '\n':
