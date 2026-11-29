@@ -24,8 +24,6 @@ import "./uri.jou"
 
 
 # TODO: don't republish if file already has the same diagnostics (use hash)
-# TODO: publish empty array of diagnostics when closing file
-# TODO: refactor Content-Length and related code to the same place
 def publish_diagnostics(state: LangserverState*) -> None:
     allocator: Allocator* = &state.analyzer_state.analyze_allocator
 
@@ -46,25 +44,13 @@ def publish_diagnostics(state: LangserverState*) -> None:
         state.out.key("method").string("textDocument/publishDiagnostics")
         state.out.key("params").begin_object()
 
-        snprintf(big_buffer, sizeof(big_buffer), "%s", file.path)
-        path_to_uri(big_buffer, sizeof(big_buffer))
+        path_to_uri(file.path, big_buffer, sizeof(big_buffer))
         state.out.key("uri").string(big_buffer)
         state.out.key("diagnostics").begin_array()
 
         for diag = file.diagnostics.ptr; diag < file.diagnostics.end(); diag++:
             lsp_start_pos = byte_offset_to_lsp_position(content_slice, lineno_table, diag.start_offset)
             lsp_end_pos = byte_offset_to_lsp_position(content_slice, lineno_table, diag.end_offset)
-#            printf(
-#                "file %s, offsets %d (line %d, column %d) to %d (line %d, column %d): %s\n",
-#                file.path,
-#                diag.start_offset,
-#                lsp_start_pos.line,
-#                lsp_start_pos.character,
-#                diag.end_offset,
-#                lsp_end_pos.line,
-#                lsp_end_pos.character,
-#                diag.text,
-#            )
 
             state.out.begin_object()
 

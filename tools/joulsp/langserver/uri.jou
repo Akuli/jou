@@ -83,79 +83,59 @@ def uri_to_path(uri: byte*) -> None:
         uri_to_path_posix(uri)
 
 
-# Result must fit!
-def do_percent_escapes(s: byte*) -> None:
-    safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._-~"
-
-    growth = 0
-    for p = s; *p != '\0'; p++:
-        if strchr(safe, *p) == NULL:
-            growth += 2
-
-    # Move original contents out of the way to make room
-    input = &s[growth]
-    memmove(input, s, strlen(s) + 1)
-
-    while *input != '\0':
-        c = *input++
-        if strchr(safe, c) == NULL:
-            *s++ = '%'
-            *s++ = "0123456789ABCDEF"[c >> 4]
-            *s++ = "0123456789ABCDEF"[c & 0xf]
-        else:
-            *s++ = c
-    *s = '\0'
-
-# Result must fit!
-def add_prefix(s: byte*, prefix: byte*) -> None:
-    memmove(&s[strlen(prefix)], s, strlen(s) + 1)
-    memcpy(s, prefix, strlen(prefix))
-
-
 @public  # public for tests
-def path_to_uri_windows(path: byte*, max_size: int) -> None:
+def path_to_uri_windows(path: byte*, uri: byte*, uri_size: int) -> None:
     # Worst case: every byte becomes a 3-byte percent escape, and there's a
     # file:/// prefix. I'm adding a few extra bytes to be safe.
-    if strlen("file:///") + 3*strlen(path) + 10 >= max_size:
-        snprintf(error_buf, sizeof(error_buf), "path is too long to be converted into URI within a %d-byte buffer: %s", max_size, path)
+    if strlen("file:///") + 3*strlen(path) + 10 >= uri_size:
+        snprintf(error_buf, sizeof(error_buf), "path is too long to be converted into URI within a %d-byte buffer: %s", uri_size, path)
         langserver_fail(error_buf)
 
     if starts_with(path, "\\\\"):
-        unc = True
+        # \\server\share\foo\bar.jou --> file://server/share/foo/bar.jou
+        strcpy(uri, "file:")
+        uri = &uri[5]
     elif is_ascii_letter(path[0]) and path[1] == ':' and (path[2] == '/' or path[2] == '\\'):
-        unc = False
+        # C:\foo\bar --> file:///c%3A/foo/bar
+        strcpy(uri, "file:///")
+        uri = &uri[8]
+        *uri++ = *path++ | (32 as byte)  # make lowercase
     else:
         snprintf(error_buf, sizeof(error_buf), "Windows path does not look like an absolute path or a UNC path: %s", path)
         langserver_fail(error_buf)
 
     for p = path; *p != '\0'; p++:
         if *p == '\\':
-            *p = '/'
-    do_percent_escapes(path)
-
-    if unc:
-        # \\server\share\foo\bar.jou --> file://server/share/foo/bar.jou
-        add_prefix(path, "file:")
-    else:
-        # C:\foo\bar --> file:///c%3A/foo/bar
-        assert is_ascii_letter(*path)
-        *path |= 32 as byte  # make lowercase
-        add_prefix(path, "file:///")
+            *uri++ = '/'
+        elif strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._-~", *p) != NULL:
+            *uri++ = *p
+        else:
+            sprintf(uri, "%%%02X", *p)
+            uri = &uri[3]
+    *uri = '\0'
 
 @public  # public for tests
-def path_to_uri_posix(path: byte*, max_size: int) -> None:
+def path_to_uri_posix(path: byte*, uri: byte*, uri_size: int) -> None:
     # Worst case: every byte becomes a 3-byte percent escape, and there's a
     # file:// prefix. I'm adding a few extra bytes to be safe.
-    if strlen("file://") + 3*strlen(path) + 10 >= max_size:
-        snprintf(error_buf, sizeof(error_buf), "path is too long to be converted into URI within a %d-byte buffer: %s", max_size, path)
+    if strlen("file://") + 3*strlen(path) + 10 >= uri_size:
+        snprintf(error_buf, sizeof(error_buf), "path is too long to be converted into URI within a %d-byte buffer: %s", uri_size, path)
         langserver_fail(error_buf)
 
-    do_percent_escapes(path)
-    add_prefix(path, "file://")
+    strcpy(uri, "file://")
+    uri = &uri[7]
+
+    for p = path; *p != '\0'; p++:
+        if strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._-~", *p) != NULL:
+            *uri++ = *p
+        else:
+            sprintf(uri, "%%%02X", *p)
+            uri = &uri[3]
+    *uri = '\0'
 
 @public
-def path_to_uri(uri: byte*, max_size: int) -> None:
+def path_to_uri(path: byte*, uri: byte*, uri_size: int) -> None:
     if WINDOWS:
-        path_to_uri_windows(uri, max_size)
+        path_to_uri_windows(path, uri, max_size)
     else:
-        path_to_uri_posix(uri, max_size)
+        path_to_uri_posix(path, uri, uri_size)
