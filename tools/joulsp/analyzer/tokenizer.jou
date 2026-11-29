@@ -354,10 +354,13 @@ def operator(state: TokenizerState*, next_token: Token*) -> None:
         or starts_with(state.ptr, "!==")
     ):
         next_token.slice.len = 3
-        if starts_with(state.ptr, "===") or starts_with(state.ptr, "!=="):
-            # TODO: fix error message
-            state.dc.add_error(next_token.slice, "its not javascript bruh")
+        if starts_with(state.ptr, "==="):
+            state.dc.add_error(next_token.slice, "use '==' instead of '==='")
             next_token.kind = TokenKind.Error
+        if starts_with(state.ptr, "!=="):
+            state.dc.add_error(next_token.slice, "use '!=' instead of '!=='")
+            next_token.kind = TokenKind.Error
+
     elif (
         starts_with(state.ptr, "==")
         or starts_with(state.ptr, "!=")
@@ -381,12 +384,18 @@ def operator(state: TokenizerState*, next_token: Token*) -> None:
         or starts_with(state.ptr, "||")
     ):
         next_token.slice.len = 2
-        if starts_with(state.ptr, "&&") or starts_with(state.ptr, "||"):
-            # TODO: fix error message
-            state.dc.add_error(next_token.slice, "its not C bruh")
+        if starts_with(state.ptr, "&&"):
+            state.dc.add_error(next_token.slice, "use 'and' instead of '&&'")
             next_token.kind = TokenKind.Error
+        if starts_with(state.ptr, "||"):
+            state.dc.add_error(next_token.slice, "use 'or' instead of '||'")
+            next_token.kind = TokenKind.Error
+
     else:
         next_token.slice.len = 1
+        if state.ptr[0] == '!':
+            state.dc.add_error(next_token.slice, "use 'not' instead of '!'")
+            next_token.kind = TokenKind.Error
 
     state.ptr = next_token.slice.end()
 

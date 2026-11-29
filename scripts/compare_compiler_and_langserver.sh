@@ -2,6 +2,8 @@
 
 set -e -o pipefail
 
+cd "$(dirname "$0")/.."
+
 if [ $# -gt 2 ] || [[ "$1" =~ ^- ]]; then
     echo "Usage: $0 [FILTER]"
     exit 2
@@ -34,15 +36,12 @@ skip_array=(
     tests/syntax_error/bad_union_member_name.jou
     tests/syntax_error/bin.jou
     tests/syntax_error/call_missing_comma.jou
-    tests/syntax_error/c_and.jou
     tests/syntax_error/chained_eq.jou
     tests/syntax_error/chained_le.jou
     tests/syntax_error/class_default.jou
     tests/syntax_error/class_init_js_syntax.jou
     tests/syntax_error/class_missing_type.jou
-    tests/syntax_error/c_not.jou
     tests/syntax_error/const_missing_name.jou
-    tests/syntax_error/c_or.jou
     tests/syntax_error/declare_global_with_value.jou
     tests/syntax_error/dot_after_e.jou
     tests/syntax_error/dotdotdot_dotdotdot_funcptr.jou
@@ -190,15 +189,7 @@ fails=0
 skips=0
 
 for joufile in tests/syntax_error/*.jou; do
-    skip_joufile=no
-    for skip in "${skip_array[@]}"; do
-        if [ "$joufile" = "$skip" ] || ! [[ "$joufile" == *"$filter"* ]]; then
-            skip_joufile=yes
-        fi
-    done
-
-    if [ $skip_joufile = yes ]; then
-        #echo "Skipping $joufile"
+    if echo "$joufile" | grep -Fxqf joulsp_known_bad.txt; then
         ((++skips))
         continue
     fi
@@ -242,7 +233,6 @@ for joufile in tests/syntax_error/*.jou; do
         > tmp/compiler_vs_langserver/langserver.txt
 
     if diff -u --color=always tmp/compiler_vs_langserver/{compiler,langserver}.txt; then
-        echo "  ok"
         ((++oks))
     else
         echo ""
