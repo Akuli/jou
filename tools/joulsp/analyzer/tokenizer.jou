@@ -543,7 +543,7 @@ def flip_paren(c: byte) -> byte:
         case _:
             assert False
 
-def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, allocator: Allocator*) -> None:
+def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, temp_allocator: Allocator*) -> None:
     # It's tempting to put here a fixed depth limit here, but it's easier to
     # do this dynamically. If I want to make it impossible to crash the
     # parser, I need recursion limits in the parser anyway, because not all
@@ -552,12 +552,12 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, allocator: All
     # However, the parser CAN assume that parentheses match. To ensure that,
     # any non-matching parentheses are turned into Error tokens, as the parser
     # needs to handle them anyway.
-    checkpoint = allocator.bytes_allocated
+    checkpoint = temp_allocator.bytes_allocated
     stack = Slice[Token*]{}  # opening parentheses
 
     for t = tokens; t.kind != TokenKind.EndOfFile; t++:
         if t.is_("(") or t.is_("[") or t.is_("{"):
-            stack.append(allocator, t)
+            stack.append(temp_allocator, t)
         if t.is_(")") or t.is_("]") or t.is_("}"):
             if stack.len > 0 and *stack.end()[-1].slice.ptr == flip_paren(*t.slice.ptr):
                 # Successfully matched the parentheses
@@ -586,7 +586,9 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, allocator: All
         dc.add_error(opener.slice, big_buffer)
         opener.kind = TokenKind.Error
 
-    allocator.reset(checkpoint)
+    # We can't reset the diagnostics allocator because we just added diagnostics.
+    assert temp_allocator != dc.allocator
+    temp_allocator.reset(checkpoint)
 
 
 @public
@@ -672,5 +674,11 @@ def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allo
 
     tokens.append(allocator, Token{kind = TokenKind.EndOfFile, slice = Slice[byte]{ptr = code.end()}})
 
-    handle_parentheses(&state.dc, tokens.ptr, allocator)
+    # TODO: Don't create a new allocator just for this. We can use and reset an
+    #       allocator as long as it's not the same one that is used for
+    #       diagnostics.
+    temp_allocator = Allocator{}
+    handle_parentheses(&state.dc, tokens.ptr, &temp_allocator)
+    temp_allocator.free_everything()
+
     return tokens.ptr
