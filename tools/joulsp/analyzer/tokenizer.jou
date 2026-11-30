@@ -1,6 +1,4 @@
 import "stdlib/assert.jou"
-import "stdlib/io.jou"
-import "stdlib/math.jou"
 import "stdlib/intnative.jou"
 import "stdlib/ascii.jou"
 import "stdlib/str.jou"
@@ -545,33 +543,25 @@ def flip_paren(c: byte) -> byte:
         case _:
             assert False
 
-def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*) -> None:
-    # We don't handle any number of parentheses dynamically, so that you can't
-    # segfault the compiler/langserver by feeding lots of nested parentheses
-    # and making it recurse too deep.
+def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, allocator: Allocator*) -> None:
+    # It's tempting to put here a fixed depth limit here, but it's easier to
+    # do this dynamically. If I want to make it impossible to crash the
+    # parser, I need recursion limits in the parser anyway, because not all
+    # deep recursion involves parentheses (e.g. if statement).
     #
-    # Any unpaired or deeply nested parentheses become Error tokens, so that
-    # the parser can assume they are nice.
-    stack: Token*[50]  # opening parentheses
-    depth = 0  # may exceed array_count(stack)
+    # However, the parser CAN assume that parentheses match. To ensure that,
+    # any non-matching parentheses are turned into Error tokens, as the parser
+    # needs to handle them anyway.
+    checkpoint = allocator.bytes_allocated
+    stack = Slice[Token*]{}  # opening parentheses
 
     for t = tokens; t.kind != TokenKind.EndOfFile; t++:
         if t.is_("(") or t.is_("[") or t.is_("{"):
-            if depth >= array_count(stack):
-                dc.add_error(t.slice, "too many nested parentheses")
-                t.kind = TokenKind.Error
-            else:
-                stack[depth] = t
-            depth++  # increments beyond stack
-
+            stack.append(allocator, t)
         if t.is_(")") or t.is_("]") or t.is_("}"):
-            if depth > array_count(stack):
-                dc.add_error(t.slice, "too many nested parentheses")
-                t.kind = TokenKind.Error
-                depth--  # may eventually get back into stack again
-            elif depth > 0 and *stack[depth-1].slice.ptr == flip_paren(*t.slice.ptr):
+            if stack.len > 0 and *stack.end()[-1].slice.ptr == flip_paren(*t.slice.ptr):
                 # Successfully matched the parentheses
-                depth--
+                stack.len--
             else:
                 snprintf(
                     big_buffer,
@@ -584,8 +574,8 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*) -> None:
                 t.kind = TokenKind.Error
 
     # If any parentheses remain in the stack, turn them into errors
-    for i = 0; i < array_count(stack) and i < depth; i++:
-        opener = stack[i]
+    for p = stack.ptr; p < stack.end(); p++:
+        opener: Token* = *p
         snprintf(
             big_buffer,
             sizeof(big_buffer),
@@ -595,6 +585,8 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*) -> None:
         )
         dc.add_error(opener.slice, big_buffer)
         opener.kind = TokenKind.Error
+
+    allocator.reset(checkpoint)
 
 
 @public
@@ -680,5 +672,5 @@ def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allo
 
     tokens.append(allocator, Token{kind = TokenKind.EndOfFile, slice = Slice[byte]{ptr = code.end()}})
 
-    handle_parentheses(&state.dc, tokens.ptr)
+    handle_parentheses(&state.dc, tokens.ptr, allocator)
     return tokens.ptr
