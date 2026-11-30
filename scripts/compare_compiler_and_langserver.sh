@@ -28,7 +28,7 @@ for joufile in tests/syntax_error/*.jou; do
         continue
     fi
 
-    echo "Checking $joufile..."
+    echo "Checking $joufile"
 
     (./jou "$joufile" || true) 2> tmp/compiler_vs_langserver/compiler.txt
 
