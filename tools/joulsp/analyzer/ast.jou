@@ -1,0 +1,282 @@
+# AST = Abstract Syntax Tree = output of parser.
+#
+# Memory Management
+# ~~~~~~~~~~~~~~~~~
+#
+# We assume that file content may move to a different place in memory even if
+# it doesn't change. This could happen, for example, if a file grows beyond the
+# amount of memory already allocated, and then shrinks back to the same exact
+# file contents.
+#
+# Consequences:
+#   - AST does not contain pointers into original file content.
+#   - Strings in AST must point at new memory, not original file contents.
+#   - Locations are byte offsets. (Line and column would work too, but it's
+#     ambiguous: langserver protocol uses UTF-16 column numbers because it was
+#     designed by javascript programmers.)
+#
+# The AST contains a lot of pointers, and they are allocated with an allocator.
+# The same allocator is used for an entire file of AST, so that it's easy to
+# free everything when the file changes.
+
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+
+import "../allocator.jou"
+
+
+def debug_print(level: int, key: byte*, value: byte*) -> None:
+    fprintf(get_stderr(), "%*s%s:", 2*level, "", key)
+    if value != NULL:
+        fprintf(get_stderr(), " %s", value)
+    fprintf(get_stderr(), "\n")
+    fflush(get_stderr())
+
+
+@public
+enum AstTypeKind:
+    Error           # meaning: error message has been shown, just try to avoid producing more
+    BuiltIn         # byte, int, noreturn, None, ...
+    Named           # MyClass
+    Pointer         # byte*
+    ArrayOrGeneric  # ambiguous Foo[Bar] syntax, could be int[5] or List[int]
+    FuncPtr         # funcptr(int, int) -> int
+
+global AST_TYPE_KIND_NAMES: byte*[enum_count(AstTypeKind)] = [
+    "Error",
+    "BuiltIn",
+    "Named",
+    "Pointer",
+    "ArrayOrGeneric",
+    "FuncPtr",
+]
+
+@public
+class AstType:
+    kind: AstTypeKind
+
+    # Fat struct: not all fields are used for the same object.
+    name: byte*                 # BuiltIn, Named, ArrayOrGeneric (if generic)
+    param_types: Slice[AstType]  # ArrayOrGeneric (if generic), FuncPtr
+    return_type: AstType*       # FuncPtr
+    value_type: AstType*        # Pointer, ArrayOrGeneric (if array)
+    array_size: AstExpression*  # ArrayOrGeneric (if array)
+
+    def print(self, level: int) -> None:
+        debug_print(level, "kind", AST_TYPE_KIND_NAMES[self.kind as int])
+        if self.name != NULL:
+            debug_print(level, "name", self.name)
+        for i = 0; i < self.param_types.len; i++:
+            s: byte[100]
+            sprintf(s, "param_types[%d]", i)
+            debug_print(level, s, NULL)
+            self.param_types.ptr[i].print(level + 1)
+        if self.return_type != NULL:
+            debug_print(level, "return_type", NULL)
+            self.return_type.print(level + 1)
+        if self.value_type != NULL:
+            debug_print(level, "value_type", NULL)
+            self.value_type.print(level + 1)
+        if self.array_size != NULL:
+            debug_print(level, "array_size", NULL)
+            self.array_size.print(level + 1)
+
+
+class AstNameType:
+    name: byte*
+    type: AstType
+
+    def print(self, level: int) -> None:
+        debug_print(level, "name", self.name)
+        debug_print(level, "type", NULL)
+        self.type.print(level + 1)
+
+
+enum AstExpressionKind:
+    Error           # meaning: error message has been shown, just try to avoid producing more
+    Variable        # foo
+    String          # "hello"
+    Integer         # 123 (not negative, minus sign is separately)
+    Call            # some_function(...)
+
+global AST_EXPRESSION_KIND_NAMES: byte*[enum_count(AstExpressionKind)] = [
+    "Error",
+    "Variable",
+    "String",
+    "Integer",
+    "Call",
+]
+
+class AstExpression:
+    kind: AstExpressionKind
+
+    # Variable
+    name: byte*
+
+    # String
+    string: byte*
+
+    # Integer
+    integer: uint64
+
+    # Call
+    function: AstExpression*
+    args: Slice[AstExpression]
+
+    def print(self, level: int) -> None:
+        s: byte[100]
+
+        debug_print(level, "kind", AST_EXPRESSION_KIND_NAMES[self.kind as int])
+        if self.name != NULL:
+            debug_print(level, "name", self.name)
+        if self.string != NULL:
+            debug_print(level, "string", self.string)
+
+        if self.kind == AstExpressionKind.Integer:
+            sprintf(s, "%llu", self.integer)
+            debug_print(level, "integer", s)
+        else:
+            assert self.integer == 0
+
+        if self.function != NULL:
+            debug_print(level, "function", NULL)
+            self.function.print(level+1)
+        for i = 0; i < self.args.len; i++:
+            sprintf(s, "args[%d]", i)
+            debug_print(level, s, NULL)
+            self.args.ptr[i].print(level + 1)
+
+
+enum AstStatementKind:
+    Declare
+    Def
+    ExpressionStatement  # Evaluate an expression. Discard the result.
+    Call
+    Return
+
+global AST_STATEMENT_KIND_NAMES: byte*[enum_count(AstStatementKind)] = [
+    "Declare",
+    "Def",
+    "ExpressionStatement",
+    "Call",
+    "Return",
+]
+
+class AstStatement:
+    kind: AstStatementKind
+
+    # Declare, Def
+    name: byte*
+    params: Slice[AstNameType]  # not same as args
+    return_type: AstType*
+
+    # Def
+    body: Slice[AstStatement]
+
+    # ExpressionStatement
+    expression: AstExpression*
+
+    # Call
+    function: AstExpression*
+    args: Slice[AstExpression]  # not same as params
+
+    # Return
+    return_value: AstExpression*
+
+    def print(self, level: int) -> None:
+        s: byte[100]
+
+        debug_print(level, "kind", AST_STATEMENT_KIND_NAMES[self.kind as int])
+        if self.name != NULL:
+            debug_print(level, "name", self.name)
+        for i = 0; i < self.params.len; i++:
+            sprintf(s, "params[%d]", i)
+            debug_print(level, s, NULL)
+            self.params.ptr[i].print(level + 1)
+        if self.return_type != NULL:
+            debug_print(level, "return_type", NULL)
+            self.return_type.print(level + 1)
+        for i = 0; i < self.body.len; i++:
+            sprintf(s, "body[%d]", i)
+            debug_print(level, s, NULL)
+            self.body.ptr[i].print(level + 1)
+        if self.expression != NULL:
+            debug_print(level, "expression", NULL)
+            self.expression.print(level + 1)
+        if self.return_value != NULL:
+            debug_print(level, "return_value", NULL)
+            self.return_value.print(level + 1)
+        if self.function != NULL:
+            debug_print(level, "function", NULL)
+            self.function.print(level + 1)
+        for i = 0; i < self.args.len; i++:
+            sprintf(s, "args[%d]", i)
+            debug_print(level, s, NULL)
+            self.args.ptr[i].print(level + 1)
+
+
+class Ast:
+    body: Slice[AstStatement]
+    # TODO: parse errors
+
+    def print(self, level: int) -> None:
+        debug_print(level, "AST", NULL)
+        level++
+
+        s: byte[100]
+        for i = 0; i < self.body.len; i++:
+            sprintf(s, "body[%d]", i)
+            debug_print(level, s, NULL)
+            self.body.ptr[i].print(level + 1)
+
+
+def main() -> int:
+    allocator = Allocator{}
+
+    int_type = AstType{kind = AstTypeKind.BuiltIn, name = "int"}
+    byte_type = AstType{kind = AstTypeKind.BuiltIn, name = "byte"}
+    byte_ptr_type = AstType{kind = AstTypeKind.Pointer, value_type = &byte_type}
+
+    # funcptr(byte*) -> int
+    funcptr_type = AstType{kind = AstTypeKind.FuncPtr, return_type = &int_type}
+    funcptr_type.param_types.append(&allocator, byte_ptr_type)
+    #funcptr_type.print(0)
+
+    # declare puts(s: byte*) -> int
+    declare_puts = AstStatement{
+        kind = AstStatementKind.Declare,
+        name = "puts",
+        return_type = &int_type,
+    }
+    declare_puts.params.append(&allocator, AstNameType{name = "s", type = byte_ptr_type})
+    #declare_puts.print(0)
+
+    # puts("Hello World")
+    the_puts = AstExpression{kind = AstExpressionKind.Variable, name = "puts"}
+    call_puts = AstStatement{kind = AstStatementKind.Call, function = &the_puts}
+    call_puts.args.append(&allocator, AstExpression{kind = AstExpressionKind.String, string = "Hello World"})
+    #call_puts.print(0)
+
+    # return 0
+    zero = AstExpression{kind = AstExpressionKind.Integer, integer = 0}
+    return_0 = AstStatement{kind = AstStatementKind.Return, return_value = &zero}
+    #return_0.print(0)
+
+    # def main() -> int:
+    #     puts("Hello World")
+    #     return 0
+    def_main = AstStatement{kind = AstStatementKind.Def, name = "main", return_type = &int_type}
+    def_main.body.append(&allocator, call_puts)
+    def_main.body.append(&allocator, return_0)
+    #def_main.print(0)
+
+    # entire program
+    ast = Ast{}
+    ast.body.append(&allocator, declare_puts)
+    ast.body.append(&allocator, def_main)
+    ast.print(0)
+    
+
+    allocator.free_everything()
+    return 0
