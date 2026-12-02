@@ -44,7 +44,7 @@ def check_https_link(url):
 
     # Give website owners some sort of idea why we are doing these requests.
     headers = {
-        "User-Agent": "check-markdown-links.py/1.0 (+https://github.com/Akuli/jou)"
+        "User-Agent": "check_markdown_links.py/1.0 (+https://github.com/Akuli/jou)"
     }
 
     try:
