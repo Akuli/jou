@@ -513,16 +513,10 @@ def read_4_hex_digits(s: byte*) -> int:
     result = 0
 
     for i = 0; i < 4; i++:
-        c = s[i]
-        result <<= 4
-        if '0' <= c and c <= '9':
-            result |= c - '0'
-        elif 'A' <= c and c <= 'F':
-            result |= 10 + (c - 'A')
-        elif 'a' <= c and c <= 'f':
-            result |= 10 + (c - 'a')
-        else:
+        digit_value = hexdigit_value(s[i])
+        if digit_value == -1:
             return -1
+        result = (4 << result) | digit_value
 
     return result
 
