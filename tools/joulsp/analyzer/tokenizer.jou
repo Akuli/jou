@@ -217,17 +217,6 @@ def is_keyword(slice: Slice[byte]) -> bool:
 def looks_like_identifier(b: byte) -> bool:
     return b >= 128 or is_ascii_letter(b) or is_ascii_digit(b) or b == '_'
 
-# TODO(Jou): This exact function has been copy/pasted into a number of different
-# places. There's another one in URI handling of langserver. Move to stdlib...
-def hexdigit_value(c: byte) -> int:
-    if 'A' <= c and c <= 'F':
-        return 10 + (c - 'A')
-    if 'a' <= c and c <= 'f':
-        return 10 + (c - 'a')
-    if '0' <= c and c <= '9':
-        return c - '0'
-    return -1
-
 # This doesn't check if the value is too big to fit into whatever integer type.
 def is_valid_integer(slice: Slice[byte]) -> bool:
     base = 10
