@@ -545,9 +545,9 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, temp_allocator
     stack = Slice[Token*]{}  # opening parentheses
 
     for t = tokens; t.kind != TokenKind.EndOfFile; t++:
-        if t.is_("(") or t.is_("[") or t.is_("{"):
+        if t.is_operator("(") or t.is_operator("[") or t.is_operator("{"):
             stack.append(temp_allocator, t)
-        if t.is_(")") or t.is_("]") or t.is_("}"):
+        if t.is_operator(")") or t.is_operator("]") or t.is_operator("}"):
             if stack.len > 0 and *stack.end()[-1].slice.ptr == flip_paren(*t.slice.ptr):
                 # Successfully matched the parentheses
                 stack.len--

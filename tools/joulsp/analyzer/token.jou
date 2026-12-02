@@ -64,5 +64,6 @@ class Token:
 
     @public
     @inline
-    def is_(self, s: byte*) -> bool:
-        return self.slice.len == strlen(s) and starts_with(self.slice.ptr, s)
+    def is_operator(self, s: byte*) -> bool:
+        # TODO: would something be measurably faster without strlen()?
+        return self.kind == TokenKind.Operator and self.slice.len == strlen(s) and starts_with(self.slice.ptr, s)
