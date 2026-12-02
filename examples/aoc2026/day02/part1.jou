@@ -1,23 +1,14 @@
-import "stdlib/assert.jou"
 import "stdlib/io.jou"
-import "stdlib/str.jou"
+
+global input = embed_text_file("sampleinput1.txt")
 
 
 def main() -> int:
-    f = fopen("sampleinput1.txt", "r")
-    assert f != NULL
-
     pos = 0
-
-    while True:
-        c = fgetc(f)
-        if strchr("roygbv", c) == NULL:
-            break
-
+    for p = &input[0]; *p != '\0' and *p != '\n'; p++:
         pos++
-        while "roygbv"[pos % 6] != c:
+        while "roygbv"[pos % 6] != *p:
             pos++
 
-    fclose(f)
     printf("%d\n", pos)  # Output: 16
     return 0

@@ -1,34 +1,30 @@
-import "stdlib/assert.jou"
-import "stdlib/ascii.jou"
 import "stdlib/intnative.jou"
 import "stdlib/io.jou"
 import "stdlib/sort.jou"
 import "stdlib/str.jou"
 
+global input = embed_text_file("sampleinput2.txt")
+
 
 def main() -> int:
-    f = fopen("sampleinput2.txt", "r")
-    assert f != NULL
-
-    input: byte[1500]
-    while fgets(input, sizeof(input), f) != NULL:
-        trim_ascii_whitespace(input)
-
-        # Map input so that it sorts nicely: it's best to first process all 1's,
-        # then 2's, then 3's, and so on.
-        old = "roygbv"
-        new = "165432"
-        for p = &input[0]; *p != '\0'; p++:
-            assert strchr(old, *p) != NULL
+    # Map input so that it sorts nicely: it's best to first process all 1's,
+    # then 2's, then 3's, and so on.
+    old = "roygbv"
+    new = "165432"
+    for p = &input[0]; *p != '\0'; p++:
+        if strchr(old, *p) != NULL:
             i = (strchr(old, *p) as intnative) - (old as intnative)
             *p = new[i]
 
-        sort_uint8(input, strlen(input))
+    p = &input[0]
+    while *p != '\0':
+        line_len = strcspn(p, "\n")
+        sort_uint8(p, line_len)
 
         pos = 0
-        for p = &input[0]; *p != '\0'; p++:
+        for i = 0; i < line_len; i++:
             pos++
-            while new[pos % 6] != *p:
+            while new[pos % 6] != p[i]:
                 pos++
 
         # Output: 32
@@ -37,5 +33,8 @@ def main() -> int:
         # Output: 103
         printf("%d\n", pos)
 
-    fclose(f)
+        p = &p[line_len]
+        if *p != '\0':
+            p++
+
     return 0

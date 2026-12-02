@@ -1,8 +1,11 @@
 # note to self: https://github.com/scarvalhojr/aoc-cli/releases/tag/0.12.0
 
 import "stdlib/assert.jou"
-import "stdlib/sort.jou"
 import "stdlib/io.jou"
+import "stdlib/sort.jou"
+import "stdlib/str.jou"
+
+global input = embed_text_file("sampleinput.txt")
 
 
 global numbers_and_counts: int[2][3000]
@@ -12,12 +15,12 @@ def compare_counts(a: int[2]*, b: int[2]*) -> int:
 
 
 def main() -> int:
-    f = fopen("sampleinput.txt", "r")
-    assert f != NULL
-
     len = 0
-    n: int
-    while fscanf(f, "%d", &n) == 1:
+
+    p = &input[0]
+    while *p != '\0':
+        n = atoi(p)
+
         # Check if number already occurs
         for i = 0; i < len; i++:
             if numbers_and_counts[i][0] == n:
@@ -28,11 +31,13 @@ def main() -> int:
             assert len < array_count(numbers_and_counts)
             numbers_and_counts[len++] = [n, 1]
 
-    fclose(f)
+        # Go to next line
+        p = &p[strcspn(p, "\n")]
+        if *p != '\0':
+            p++
 
     Sorter[int[2]]{}.sort(numbers_and_counts, len, compare_counts)
 
-    # The most common ones are now at the end.
     # Output: 193050
     assert len >= 3
     printf("%d\n", numbers_and_counts[0][0] * numbers_and_counts[1][0] * numbers_and_counts[2][0])
