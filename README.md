@@ -352,6 +352,10 @@ pygments_lexer = "pygments.lexers.Python3Lexer"
 syntax_highlighter = "pygments"
 comment_prefix = '#'
 autoindent_regexes = {dedent = 'return( .+)?|break|pass|continue', indent = '.*:'}
+
+[Jou.langserver]
+command = "/home/akuli/jou/joulsp"  # replace with full path to joulsp (joulsp.exe on Windows)
+language_id = "jou"
 ```
 
 To apply this configuration, copy/paste it to end of Porcupine's `filetypes.toml`
@@ -377,3 +381,4 @@ language-id = "python"  # needed for helix to find runtime/queries/python/*.scm 
 ```
 
 </details>
+    

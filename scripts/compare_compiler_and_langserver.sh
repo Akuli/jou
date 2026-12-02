@@ -22,7 +22,7 @@ oks=0
 fails=0
 skips=0
 
-for joufile in tests/syntax_error/*.jou; do
+for joufile in tests/syntax_error/*.jou tests/should_succeed/paren_at_end_of_file.jou; do
     if (! [[ "$joufile" == *"$filter"* ]]) || echo "$joufile" | grep -Fxqf joulsp_known_bad.txt; then
         ((++skips))
         continue
