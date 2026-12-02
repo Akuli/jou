@@ -1,0 +1,41 @@
+import "stdlib/assert.jou"
+import "stdlib/ascii.jou"
+import "stdlib/intnative.jou"
+import "stdlib/io.jou"
+import "stdlib/sort.jou"
+import "stdlib/str.jou"
+
+
+def main() -> int:
+    f = fopen("sampleinput2.txt", "r")
+    assert f != NULL
+
+    input: byte[1500]
+    while fgets(input, sizeof(input), f) != NULL:
+        trim_ascii_whitespace(input)
+
+        # Map input so that it sorts nicely: it's best to first process all 1's,
+        # then 2's, then 3's, and so on.
+        old = "roygbv"
+        new = "165432"
+        for p = &input[0]; *p != '\0'; p++:
+            assert strchr(old, *p) != NULL
+            i = (strchr(old, *p) as intnative) - (old as intnative)
+            *p = new[i]
+
+        sort_uint8(input, strlen(input))
+
+        pos = 0
+        for p = &input[0]; *p != '\0'; p++:
+            pos++
+            while new[pos % 6] != *p:
+                pos++
+
+        # Output: 32
+        # Output: 33
+        # Output: 55
+        # Output: 103
+        printf("%d\n", pos)
+
+    fclose(f)
+    return 0

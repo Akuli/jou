@@ -1,0 +1,40 @@
+# note to self: https://github.com/scarvalhojr/aoc-cli/releases/tag/0.12.0
+
+import "stdlib/assert.jou"
+import "stdlib/sort.jou"
+import "stdlib/io.jou"
+
+
+global numbers_and_counts: int[2][3000]
+
+def compare_counts(a: int[2]*, b: int[2]*) -> int:
+    return (*a)[1] - (*b)[1]
+
+
+def main() -> int:
+    f = fopen("sampleinput.txt", "r")
+    assert f != NULL
+
+    len = 0
+    n: int
+    while fscanf(f, "%d", &n) == 1:
+        # Check if number already occurs
+        for i = 0; i < len; i++:
+            if numbers_and_counts[i][0] == n:
+                numbers_and_counts[i][1]++
+                n = -1
+                break
+        if n != -1:
+            assert len < array_count(numbers_and_counts)
+            numbers_and_counts[len++] = [n, 1]
+
+    fclose(f)
+
+    Sorter[int[2]]{}.sort(numbers_and_counts, len, compare_counts)
+
+    # The most common ones are now at the end.
+    # Output: 186276
+    assert len >= 3
+    printf("%d\n", numbers_and_counts[len-1][0] * numbers_and_counts[len-2][0] * numbers_and_counts[len-3][0])
+
+    return 0
