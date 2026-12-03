@@ -1,0 +1,68 @@
+import "stdlib/io.jou"
+import "stdlib/assert.jou"
+import "stdlib/str.jou"
+
+global input = embed_text_file("sampleinput2.txt")
+
+
+def main() -> int:
+    ptr = &input[0]
+
+    while *ptr != '\0':
+        # Make a grid with pointers to starts of lines
+        width = strcspn(ptr, "\n")
+        grid: byte*[150]
+        height = 0
+        while strcspn(ptr, "\n") == width and ptr[width] == '\n':
+            assert height < array_count(grid)
+            grid[height++] = ptr
+            ptr = &ptr[width + 1]
+        while *ptr == '\n':
+            ptr++
+
+        count = 0
+        # Consider any vector (dx,dy) that somewhat fits within the grid, with
+        # 0 <= angle < 90deg, so that we don't double-count anything
+        for dx = 1; dx < width; dx++:
+            for dy = 0; dy < height; dy++:
+                # Try to shove the vector at every possible place. This creates
+                # a bunch of different squares that could exist and we must
+                # then validate.
+                for x = 0; x < width; x++:
+                    for y = 0; y < height; y++:
+                        points = [
+                            [x, y],
+                            [x, y] + [dx, dy],
+                            # Rotating [dx,dy] 90deg clockwise produces [-dy,dx]
+                            # Note that y axis points down, not up, so the
+                            # rotating direction is different than textbook.
+                            [x, y] + [dx, dy] + [-dy, dx],
+                            [x, y] + [-dy, dx],
+                        ]
+
+                        is_square = True
+                        for i = 0; i < 4; i++:
+                            if (
+                                points[i][0] < 0
+                                or points[i][0] >= width
+                                or points[i][1] < 0
+                                or points[i][1] >= height
+                                or grid[points[i][1]][points[i][0]] != '#'
+                            ):
+                                is_square = False
+                                break
+
+                        if is_square:
+                            count++
+
+        # Output: 1
+        # Output: 1
+        # Output: 1
+        # Output: 1
+        # Output: 6
+        # Output: 6
+        # Output: 5
+        # Output: 196
+        printf("%d\n", count)
+
+    return 0
