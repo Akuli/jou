@@ -231,13 +231,23 @@ def is_valid_integer(slice: Slice[byte]) -> bool:
         slice.ptr = &slice.ptr[2]
         slice.len -= 2
 
-    if slice.len == 0 or (base == 10 and slice.len >= 2 and slice.ptr[0] == '0'):
+    if (
+        slice.len == 0
+        or *slice.ptr == '_'
+        or slice.end()[-1] == '_'
+        or (base == 10 and slice.len >= 2 and slice.ptr[0] == '0')
+    ):
         return False
 
-    for p = slice.ptr; p < slice.end(); p++:
-        v = hexdigit_value(*p)
-        if v == -1 or v >= base:
+    for i = 0; i+1 < slice.len; i++:
+        if slice.ptr[i] == '_' and slice.ptr[i+1] == '_':
             return False
+
+    for p = slice.ptr; p < slice.end(); p++:
+        if *p != '_':
+            v = hexdigit_value(*p)
+            if v == -1 or v >= base:
+                return False
     return True
 
 def is_valid_double(slice: Slice[byte]) -> bool:
