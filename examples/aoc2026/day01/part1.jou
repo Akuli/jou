@@ -4,6 +4,7 @@ import "stdlib/assert.jou"
 import "stdlib/io.jou"
 import "stdlib/sort.jou"
 import "stdlib/str.jou"
+import "../utils.jou"
 
 global input = embed_text_file("sampleinput.txt")
 
@@ -18,8 +19,8 @@ def main() -> int:
     len = 0
 
     p = &input[0]
-    while p != NULL:
-        n = atoi(p)
+    while *p != '\0':
+        n = atoi(take_line(&p))
 
         # Check if number already occurs
         for i = 0; i < len; i++:
@@ -30,11 +31,6 @@ def main() -> int:
         if n != -1:
             assert len < array_count(numbers_and_counts)
             numbers_and_counts[len++] = [n, 1]
-
-        # Go to next line
-        p = strstr(p, "\n")
-        if p != NULL:
-            p++
 
     Sorter[int[2]]{}.sort(numbers_and_counts, len, compare_counts)
 
