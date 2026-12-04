@@ -1,0 +1,37 @@
+import "stdlib/intnative.jou"
+import "stdlib/io.jou"
+import "stdlib/sort.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput2.txt")
+
+
+def main() -> int:
+    # Map input so that it sorts nicely: it's best to first process all 1's,
+    # then 2's, then 3's, and so on.
+    old = "roygbv"
+    new = "165432"
+    for p = &input[0]; *p != '\0'; p++:
+        if strchr(old, *p) != NULL:
+            i = (strchr(old, *p) as intnative) - (old as intnative)
+            *p = new[i]
+
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+        sort_uint8(line, strlen(line))
+
+        pos = 0
+        for i = 0; line[i] != '\0'; i++:
+            pos++
+            while new[pos % 6] != line[i]:
+                pos++
+
+        # Output: 32
+        # Output: 33
+        # Output: 55
+        # Output: 103
+        printf("%d\n", pos)
+
+    return 0
