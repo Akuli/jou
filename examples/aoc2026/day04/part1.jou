@@ -1,0 +1,40 @@
+import "stdlib/io.jou"
+import "stdlib/assert.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput1.txt")
+
+
+def length_works(pattern: byte*, len: int) -> bool:
+    assert 1 <= len and len <= 15
+    commands: byte[20] = "???????????????????"  # "?" means that any command would work
+
+    for i = 0; pattern[i] != '\0'; i++:
+        if pattern[i] != '?':
+            if commands[i % len] != pattern[i] and commands[i % len] != '?':
+                return False  # conflict
+            commands[i % len] = pattern[i]
+    return True
+
+def main() -> int:
+    total = 0
+
+    input_ptr = &input[0]
+    while *input_ptr != '\0':
+        line = take_line(&input_ptr)
+        len = 1
+        while not length_works(line, len):
+            len++
+        # Output: 3
+        # Output: 2
+        # Output: 5
+        # Output: 4
+        # Output: 1
+        # Output: 1
+        printf("%d\n", len)
+        total += len
+
+    # Output: total = 16
+    printf("total = %d\n", total)
+
+    return 0
