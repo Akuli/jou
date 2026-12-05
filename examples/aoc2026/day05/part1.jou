@@ -1,0 +1,92 @@
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/list.jou"
+import "stdlib/str.jou"
+import "stdlib/sort.jou"
+import "stdlib/mem.jou"
+import "stdlib/math.jou"
+
+global input = "[9] [*9] [/2] [1->9] [oct] [bksp]"
+#global input = embed_text_file("input.txt")
+
+
+def replace_digit(n: int, d1: int, d2: int) -> int:
+    for pow10 = 1; pow10 <= max(n,1); pow10 *= 10:
+        if (n // pow10) % 10 == d1:
+            n -= d1 * pow10
+            n += d2 * pow10
+    return n
+
+def octal_round_trip(n: int) -> int:
+    buf: byte[100]
+    sprintf(buf, "%o", n)
+    return atoi(buf)
+
+def press_button(numbers_in: List[int], numbers_out: List[int]*) -> None:
+    for p = &input[0]; p != NULL; p = strstr(&p[1], "["):
+        d, d1, d2: int
+        end: byte
+
+        if sscanf(p, "[%d%c", &d, &end) == 2 and end == ']':
+            # [d]: digit
+            for num = numbers_in.ptr; num < numbers_in.end(); num++:
+                numbers_out.append(10*(*num) + d)
+        elif sscanf(p, "[%d->%d%c", &d1, &d2, &end) == 3 and end == ']':
+            # [d1->d2]: replace digit d1 with digit d2
+            for num = numbers_in.ptr; num < numbers_in.end(); num++:
+                numbers_out.append(replace_digit(*num, d1, d2))
+        elif sscanf(p, "[*%d%c", &d, &end) == 2 and end == ']':
+            # [*d]: times d
+            for num = numbers_in.ptr; num < numbers_in.end(); num++:
+                numbers_out.append(*num * d)
+        elif sscanf(p, "[/%d%c", &d, &end) == 2 and end == ']':
+            # [/d]: divide by d
+            assert d != 0
+            for num = numbers_in.ptr; num < numbers_in.end(); num++:
+                numbers_out.append(*num // d)
+        elif starts_with(p, "[bksp]"):
+            # backspace: remove last digit
+            for num = numbers_in.ptr; num < numbers_in.end(); num++:
+                numbers_out.append(*num // 10)
+        elif starts_with(p, "[oct]"):
+            # octal: write the number in octal and then back to decimal
+            for num = numbers_in.ptr; num < numbers_in.end(); num++:
+                numbers_out.append(octal_round_trip(*num))
+        else:
+            printf("*** UNKNOWN: %.*s\n", (strcspn(p, "]") + 1) as int, p)
+
+
+def main() -> int:
+    assert replace_digit(123, 2, 6) == 163
+    assert replace_digit(100, 0, 5) == 155
+    assert replace_digit(900, 0, 5) == 955
+    assert octal_round_trip(123) == 173
+    assert octal_round_trip(octal_round_trip(123)) == 255
+
+    numbers1 = List[int]{}
+    numbers2 = List[int]{}
+    numbers1.append(0)
+
+    press_button(numbers1, &numbers2)
+    numbers1.len = 0
+    press_button(numbers2, &numbers1)
+    numbers2.len = 0
+    press_button(numbers1, &numbers2)
+
+    sort_int32(numbers2.ptr, numbers2.len)
+
+    sum = 0
+    for start = numbers2.ptr; start < numbers2.end(); start = end:
+        end = start
+        while end < numbers2.end() and *end == *start:
+            end++
+        sum += *start
+
+    # Output: sum = 4268
+    printf("sum = %lld\n", sum)
+
+    # make valgrind happy
+    free(numbers1.ptr)
+    free(numbers2.ptr)
+
+    return 0
