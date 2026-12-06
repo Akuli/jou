@@ -12,7 +12,6 @@ class Node:
     num_neighbors: int
     mark: bool
     next_mark: bool
-    dummies: byte*[27]
 
 # Number of nodes in actual input: 1681 = 41*41
 # Smallest node ID number is 1
@@ -38,10 +37,12 @@ def count_unmarked_nodes() -> int:
 def mark_neighbors() -> None:
     for node = &nodes[0]; node < array_end(nodes); node++:
         node.next_mark = False
+
     for node = &nodes[0]; node < array_end(nodes); node++:
         if node.mark:
             for i = 0; i < node.num_neighbors; i++:
                 node.neighbors[i].next_mark = True
+
     for node = &nodes[0]; node < array_end(nodes); node++:
         if node.next_mark and not node.mark:
             node.mark = True
