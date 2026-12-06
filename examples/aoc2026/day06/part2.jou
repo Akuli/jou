@@ -113,30 +113,26 @@ def main() -> int:
             assert 0 <= i2 and i2 < array_count(nodes)
             add_edge(&nodes[i1], &nodes[i2])
 
-    # Find corners
-    corners: Node*[4]
-    ncorners = 0
-    for node = &nodes[0]; node < array_end(nodes); node++:
-        if node.num_neighbors == 2:
-            assert ncorners < array_count(corners)
-            corners[ncorners++] = node
-    assert ncorners == array_count(corners)
-
-    # Guess which corner is which
-    for i = 0; i < 4*4*4; i++:
-        top_left = corners[i % 4]
-        top_right = corners[(i // 4) % 4]
-        bottom_left = corners[(i // (4*4)) % 4]
-
-        offset1 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[1]) - PLACE1
-        offset2 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[2]) - PLACE2
-        offset3 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[3]) - PLACE3
-        if memcmp(offset1, offset2, sizeof(offset1)) != 0 or memcmp(offset2, offset3, sizeof(offset2)) != 0:
-            # Offsets are not consistent with each other. Corners were guessed wrong.
+    # Find corners, guess which corner is which
+    for top_left = &nodes[0]; top_left < array_end(nodes); top_left++:
+        if top_left.num_neighbors != 2:
             continue
+        for top_right = &nodes[0]; top_right < array_end(nodes); top_right++:
+            if top_right.num_neighbors != 2:
+                continue
+            for bottom_left = &nodes[0]; bottom_left < array_end(nodes); bottom_left++:
+                if bottom_left.num_neighbors != 2:
+                    continue
 
-        assert 0 <= TARGET_NODE_ID and TARGET_NODE_ID < array_count(nodes)
-        xy = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[TARGET_NODE_ID]) - offset1
-        printf("%d,%d\n", xy[0], xy[1])  # Output: 12,22
+                offset1 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[1]) - PLACE1
+                offset2 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[2]) - PLACE2
+                offset3 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[3]) - PLACE3
+                if memcmp(offset1, offset2, sizeof(offset1)) != 0 or memcmp(offset2, offset3, sizeof(offset2)) != 0:
+                    # Offsets are not consistent with each other. Corners were guessed wrong.
+                    continue
+
+                assert 0 <= TARGET_NODE_ID and TARGET_NODE_ID < array_count(nodes)
+                xy = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[TARGET_NODE_ID]) - offset1
+                printf("%d,%d\n", xy[0], xy[1])  # Output: 12,22
 
     return 0
