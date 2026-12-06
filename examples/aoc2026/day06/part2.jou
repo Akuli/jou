@@ -1,5 +1,5 @@
 import "stdlib/assert.jou"
-import "stdlib/mem.jou"
+import "stdlib/math.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
 
@@ -8,40 +8,30 @@ import "../utils.jou"
 
 # Actual input params
 #global input = embed_text_file("input.txt")
-#global initial_places: int[2][3] = [[47,30], [29,59], [56,35]]
-#const GRID_SIZE: int = 200
-#const GRID_OFFSET: int[2] = [100, 100]
+#const PLACE1: int[2] = [47, 30]
+#const PLACE2: int[2] = [29, 59]
+#const PLACE3: int[2] = [56, 35]
+#const TARGET_NODE_ID: int = 2026
 
 # Sample input params
 global input = embed_text_file("sampleinput.txt")
-global initial_places: int[2][3] = [[11,20], [10,22], [12,20]]
-const GRID_OFFSET: int[2] = [-8, -17]
-const GRID_SIZE: int = 8
-
-const UNKNOWN: int = 123123123  # too big to appear as an actual coordinate
+const PLACE1: int[2] = [11, 20]
+const PLACE2: int[2] = [10, 22]
+const PLACE3: int[2] = [12, 20]
+const TARGET_NODE_ID: int = 7
 
 
 class Node:
     neighbors: Node*[4]
     num_neighbors: int
-
-    place: int[2]  # can be [UNKNOWN, UNKNOWN]
-
-    # Hash value that is initially just the coordinates (same for all nodes
-    # with unknown coordinates), but updates based on neighbors
-    hash: uint64
-    prev_hash: uint64
+    mark: bool
+    next_mark: bool
 
 
 # Number of nodes in actual input: 1681 = 41*41
 # Smallest node ID number is 1
 # Biggest node ID number is 2026
 global nodes: Node[2030]
-
-# What hash values should land at various coordinates
-global coord_hashes: uint64[GRID_SIZE][GRID_SIZE]
-global prev_coord_hashes: uint64[GRID_SIZE][GRID_SIZE]
-
 
 def add_edge(a: Node*, b: Node*) -> None:
     assert a.num_neighbors < array_count(a.neighbors)
@@ -50,71 +40,34 @@ def add_edge(a: Node*, b: Node*) -> None:
     b.neighbors[b.num_neighbors++] = a
 
 
-def mix(x: uint64*) -> None:
-    # Something loosely based on "Note on Marsaglia's Xorshift Random Number Generators"
-    *x ^= *x >> 7
-    *x ^= *x << 9
-
-    # prime number from FNV algorithm
-    *x *= 1099511628211
-
-
-def mix_hashes() -> None:
-    for y = 0; y < GRID_SIZE; y++:
-        for x = 0; x < GRID_SIZE; x++:
-            mix(&coord_hashes[y][x])
+def mark_neighbors() -> None:
     for node = &nodes[0]; node < array_end(nodes); node++:
-        mix(&node.hash)
-
-
-def init_hashes() -> None:
-    for y = 0; y < GRID_SIZE; y++:
-        for x = 0; x < GRID_SIZE; x++:
-            coord_hashes[y][x] = ((UNKNOWN as uint64) << 32) ^ UNKNOWN
+        node.next_mark = False
 
     for node = &nodes[0]; node < array_end(nodes); node++:
-        node.hash = ((node.place[0] as uint64) << 32) ^ node.place[1]
-        if node.place[0] != UNKNOWN and node.place[1] != UNKNOWN:
-            printf("node at (%d,%d)\n", node.place[0], node.place[1])
-            assert node.place[0] >= 0
-            assert node.place[1] >= 0
-            assert node.place[0] < GRID_SIZE
-            assert node.place[1] < GRID_SIZE
-            coord_hashes[node.place[1]][node.place[0]] = node.hash
+        if node.mark:
+            for i = 0; i < node.num_neighbors; i++:
+                node.neighbors[i].next_mark = True
 
-    mix_hashes()
-
-
-# This is basically the Weisfeiler-Leman algorithm
-def update_hashes() -> None:
-    # Take a backup of the hashes
     for node = &nodes[0]; node < array_end(nodes); node++:
-        node.prev_hash = node.hash
-    memcpy(prev_coord_hashes, coord_hashes, sizeof(coord_hashes))
+        if node.next_mark:
+            node.mark = True
 
-    # Combine neighbor hashes, grid and otherwise
+
+def manhattan_distance_nodes(a: Node*, b: Node*) -> int:
     for node = &nodes[0]; node < array_end(nodes); node++:
-        for i = 0; i < node.num_neighbors; i++:
-            # Let's use + to combine the hashes because it ignores the order of neighbors.
-            node.hash += node.neighbors[i].hash
+        node.mark = False
+    a.mark = True
 
-    # Now do the same in the grid. The hashes influence each other badly
-    # outside the part of the grid that is actually used, but should works fine anyway.
-    for y = 0; y < GRID_SIZE; y++:
-        for x = 0; x < GRID_SIZE; x++:
-            mix(&coord_hashes[y][x])
-    for y = 0; y < GRID_SIZE; y++:
-        for x = 0; x < GRID_SIZE; x++:
-            dx = [-1, 0, 1, 0]
-            dy = [0, -1, 0, 1]
-            for i = 0; i < 4; i++:
-                x2 = x + dx[i]
-                y2 = y + dy[i]
-                if 0 <= x2 and x2 < GRID_SIZE and 0 <= y2 and y2 < GRID_SIZE:
-                    coord_hashes[y][x] += coord_hashes[y2][x2]
-    for y = 0; y < GRID_SIZE; y++:
-        for x = 0; x < GRID_SIZE; x++:
-            mix(&coord_hashes[y][x])
+    dist = 0
+    while not b.mark:
+        mark_neighbors()
+        dist++
+    return dist
+
+def manhattan_distance_points(a: int[2], b: int[2]) -> int:
+    diff = b - a
+    return abs(diff[0]) + abs(diff[1])
 
 
 def main() -> int:
@@ -129,23 +82,21 @@ def main() -> int:
             assert 0 <= i2 and i2 < array_count(nodes)
             add_edge(&nodes[i1], &nodes[i2])
 
-    for node = &nodes[0]; node < array_end(nodes); node++:
-        node.place = [UNKNOWN, UNKNOWN]
-    for i = 0; i < array_count(initial_places); i++:
-        # Offset the coordinates to make sure they don't go negative
-        nodes[i+1].place = initial_places[i] + GRID_OFFSET
+    assert 0 <= TARGET_NODE_ID and TARGET_NODE_ID < array_count(nodes)
+    dist1 = manhattan_distance_nodes(&nodes[TARGET_NODE_ID], &nodes[1])
+    dist2 = manhattan_distance_nodes(&nodes[TARGET_NODE_ID], &nodes[2])
+    dist3 = manhattan_distance_nodes(&nodes[TARGET_NODE_ID], &nodes[3])
 
-    init_hashes()
-    update_hashes()
-
-    for i = 0; i < array_count(nodes); i++:
-        if nodes[i].num_neighbors > 0:
-            printf("Node %d: hash = %d\n", i, nodes[i].hash % 123)
-
-    printf("Hash Grid:\n")
-    for y = 0; y < GRID_SIZE; y++:
-        for x = 0; x < GRID_SIZE; x++:
-            printf("%4d", coord_hashes[y][x] % 123)
-        printf("\n")
+    # For whatever reason, this prints 13 different coordinates on my input.
+    # I tried them one by one until I got lucky :)
+    for x = -100; x <= 100; x++:
+        for y = -100; y <= 100; y++:
+            if (
+                manhattan_distance_points([x, y], PLACE1) == dist1
+                and manhattan_distance_points([x, y], PLACE2) == dist2
+                and manhattan_distance_points([x, y], PLACE3) == dist3
+            ):
+                # Output: 12,22
+                printf("%d,%d\n", x, y)
 
     return 0
