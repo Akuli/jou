@@ -126,20 +126,19 @@ def main() -> int:
     for i1 = 0; i1 < 4; i1++:
         for i2 = 0; i2 < 4; i2++:
             for i3 = 0; i3 < 4; i3++:
-                top_left = corners[i1]
-                top_right = corners[i2]
-                bottom_left = corners[i3]
+                if i1 != i2 and i1 != i3 and i2 != i3:
+                    top_left = corners[i1]
+                    top_right = corners[i2]
+                    bottom_left = corners[i3]
 
-                offset1 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[1]) - PLACE1
-                offset2 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[2]) - PLACE2
-                offset3 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[3]) - PLACE3
+                    offset1 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[1]) - PLACE1
+                    offset2 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[2]) - PLACE2
+                    offset3 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[3]) - PLACE3
 
-                if memcmp(offset1, offset2, sizeof(offset1)) != 0 or memcmp(offset2, offset3, sizeof(offset2)) != 0:
-                    # Offsets are not consistent with each other. Corners were guessed wrong.
-                    continue
-
-                assert 0 <= TARGET_NODE_ID and TARGET_NODE_ID < array_count(nodes)
-                xy = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[TARGET_NODE_ID]) - offset1
-                printf("%d,%d\n", xy[0], xy[1])  # Output: 12,22
+                    if memcmp(offset1, offset2, sizeof(offset1)) == 0 and memcmp(offset2, offset3, sizeof(offset2)) == 0:
+                        # Offsets are consistent with each other, corners are correct
+                        assert 0 <= TARGET_NODE_ID and TARGET_NODE_ID < array_count(nodes)
+                        xy = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[TARGET_NODE_ID]) - offset1
+                        printf("%d,%d\n", xy[0], xy[1])  # Output: 12,22
 
     return 0
