@@ -1,0 +1,79 @@
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+#global input = embed_text_file("input.txt")
+global input = embed_text_file("sampleinput.txt")
+
+
+class Node:
+    neighbors: Node*[4]
+    num_neighbors: int
+    mark: bool
+    next_mark: bool
+    dummies: byte*[27]
+
+# Number of nodes in actual input: 1681 = 41*41
+# Smallest node ID number is 1
+# Biggest node ID number is 2026
+global nodes: Node[2030]
+
+
+def add_edge(a: Node*, b: Node*) -> None:
+    assert a.num_neighbors < array_count(a.neighbors)
+    assert b.num_neighbors < array_count(b.neighbors)
+    a.neighbors[a.num_neighbors++] = b
+    b.neighbors[b.num_neighbors++] = a
+
+
+def count_unmarked_nodes() -> int:
+    n = 0
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        if node.num_neighbors > 0 and not node.mark:
+            n++
+    return n
+
+
+def mark_neighbors() -> None:
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        node.next_mark = False
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        if node.mark:
+            for i = 0; i < node.num_neighbors; i++:
+                node.neighbors[i].next_mark = True
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        if node.next_mark and not node.mark:
+            node.mark = True
+
+
+def main() -> int:
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+        i1 = atoi(line)
+        assert 0 <= i1 and i1 < array_count(nodes)
+        for ptr = strstr(line, "-"); ptr != NULL; ptr = strstr(ptr, ","):
+            ptr++  # skip '-' or ','
+            i2 = atoi(ptr)
+            assert 0 <= i2 and i2 < array_count(nodes)
+            add_edge(&nodes[i1], &nodes[i2])
+
+    # Mark the corners, they are nodes with 2 neighbors
+    # Output: Marked corner
+    # Output: Marked corner
+    # Output: Marked corner
+    # Output: Marked corner
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        if node.num_neighbors == 2:
+            node.mark = True
+
+    # Mark neighbors until just one node remains, that is the center
+    while count_unmarked_nodes() > 1:
+        mark_neighbors()
+
+    for i = 0; i < array_count(nodes); i++:
+        if nodes[i].num_neighbors > 0 and not nodes[i].mark:
+            printf("%d\n", i)  # Output: 6
+
+    return 0
