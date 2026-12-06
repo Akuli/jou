@@ -1,24 +1,25 @@
 import "stdlib/assert.jou"
-import "stdlib/math.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
+import "stdlib/random.jou"
+import "stdlib/mem.jou"
 
 import "../utils.jou"
 
 
 # Actual input params
-#global input = embed_text_file("input.txt")
-#const PLACE1: int[2] = [47, 30]
-#const PLACE2: int[2] = [29, 59]
-#const PLACE3: int[2] = [56, 35]
-#const TARGET_NODE_ID: int = 2026
+global input = embed_text_file("input.txt")
+const PLACE1: int[2] = [47, 30]
+const PLACE2: int[2] = [29, 59]
+const PLACE3: int[2] = [56, 35]
+const TARGET_NODE_ID: int = 2026
 
 # Sample input params
-global input = embed_text_file("sampleinput.txt")
-const PLACE1: int[2] = [11, 20]
-const PLACE2: int[2] = [10, 22]
-const PLACE3: int[2] = [12, 20]
-const TARGET_NODE_ID: int = 7
+#global input = embed_text_file("sampleinput.txt")
+#const PLACE1: int[2] = [11, 20]
+#const PLACE2: int[2] = [10, 22]
+#const PLACE3: int[2] = [12, 20]
+#const TARGET_NODE_ID: int = 7
 
 
 class Node:
@@ -53,8 +54,8 @@ def mark_neighbors() -> None:
         if node.next_mark:
             node.mark = True
 
-
-def manhattan_distance_nodes(a: Node*, b: Node*) -> int:
+# Manhattan distance between nodes
+def dist(a: Node*, b: Node*) -> int:
     for node = &nodes[0]; node < array_end(nodes); node++:
         node.mark = False
     a.mark = True
@@ -65,9 +66,40 @@ def manhattan_distance_nodes(a: Node*, b: Node*) -> int:
         dist++
     return dist
 
-def manhattan_distance_points(a: int[2], b: int[2]) -> int:
-    diff = b - a
-    return abs(diff[0]) + abs(diff[1])
+
+# Returns the coordinates of a given node with extra offset.
+#
+# The offset is caused by two things:
+#   - Top left is not necessarily (0,0).
+#   - Adding the distances brings in an extra side length (before the division).
+#
+# For example, in this situation, this function says that the y coordinate of
+# point P is (3+2)//2 = 2:
+#
+#        3     2
+#   o===o===o,==o
+#   :   :   ||  :
+#   o . o . P . o
+#   :   :   :   :
+#   o . o . o . o
+#   :   :   :   :
+#   o . o . o . o
+#
+# If P moves down, the returned y coordinate increases to (4+3)//2 = 3:
+#
+#         4   3
+#   o===o===o,==o
+#   :   :   ||  :
+#   o . o . ||. o
+#   :   :   ||  :
+#   o . o . P . o
+#   :   :   :   :
+#   o . o . o . o
+#
+def get_xy_with_offset(top_left: Node*, top_right: Node*, bottom_left: Node*, node: Node*) -> int[2]:
+    x = (dist(top_left, node) + dist(bottom_left, node)) // 2
+    y = (dist(top_left, node) + dist(top_right, node)) // 2
+    return [x, y]
 
 
 def main() -> int:
@@ -82,21 +114,34 @@ def main() -> int:
             assert 0 <= i2 and i2 < array_count(nodes)
             add_edge(&nodes[i1], &nodes[i2])
 
-    assert 0 <= TARGET_NODE_ID and TARGET_NODE_ID < array_count(nodes)
-    dist1 = manhattan_distance_nodes(&nodes[TARGET_NODE_ID], &nodes[1])
-    dist2 = manhattan_distance_nodes(&nodes[TARGET_NODE_ID], &nodes[2])
-    dist3 = manhattan_distance_nodes(&nodes[TARGET_NODE_ID], &nodes[3])
+    # Find corners
+    corners: Node*[4]
+    ncorners = 0
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        if node.num_neighbors == 2:
+            assert ncorners < array_count(corners)
+            corners[ncorners++] = node
+    assert ncorners == array_count(corners)
 
-    # For whatever reason, this prints 13 different coordinates on my input.
-    # I tried them one by one until I got lucky :)
-    for x = -100; x <= 100; x++:
-        for y = -100; y <= 100; y++:
-            if (
-                manhattan_distance_points([x, y], PLACE1) == dist1
-                and manhattan_distance_points([x, y], PLACE2) == dist2
-                and manhattan_distance_points([x, y], PLACE3) == dist3
-            ):
-                # Output: 12,22
-                printf("%d,%d\n", x, y)
+    while True:
+        # Guess which corner is which
+        top_left = corners[rand() % array_count(corners)]
+        top_right = corners[rand() % array_count(corners)]
+        bottom_left = corners[rand() % array_count(corners)]
+        if dist(top_left, bottom_left) + dist(top_left, top_right) != dist(bottom_left, top_right):
+            # Corners were guessed wrong.
+            continue
+
+        offset1 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[1]) - PLACE1
+        offset2 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[2]) - PLACE2
+        offset3 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[3]) - PLACE3
+        if memcmp(offset1, offset2, sizeof(offset1)) != 0 or memcmp(offset2, offset3, sizeof(offset2)) != 0:
+            # Offsets are not consistent with each other. Corners were guessed wrong.
+            continue
+
+        assert 0 <= TARGET_NODE_ID and TARGET_NODE_ID < array_count(nodes)
+        xy = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[TARGET_NODE_ID]) - offset1
+        printf("%d,%d\n", xy[0], xy[1])  # Output: 12,22
+        break
 
     return 0
