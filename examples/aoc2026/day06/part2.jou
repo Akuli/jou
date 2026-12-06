@@ -1,25 +1,24 @@
 import "stdlib/assert.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
-import "stdlib/random.jou"
 import "stdlib/mem.jou"
 
 import "../utils.jou"
 
 
-# Actual input params
-global input = embed_text_file("input.txt")
-const PLACE1: int[2] = [47, 30]
-const PLACE2: int[2] = [29, 59]
-const PLACE3: int[2] = [56, 35]
-const TARGET_NODE_ID: int = 2026
+## Actual input params
+#global input = embed_text_file("input.txt")
+#const PLACE1: int[2] = [47, 30]
+#const PLACE2: int[2] = [29, 59]
+#const PLACE3: int[2] = [56, 35]
+#const TARGET_NODE_ID: int = 2026
 
 # Sample input params
-#global input = embed_text_file("sampleinput.txt")
-#const PLACE1: int[2] = [11, 20]
-#const PLACE2: int[2] = [10, 22]
-#const PLACE3: int[2] = [12, 20]
-#const TARGET_NODE_ID: int = 7
+global input = embed_text_file("sampleinput.txt")
+const PLACE1: int[2] = [11, 20]
+const PLACE2: int[2] = [10, 22]
+const PLACE3: int[2] = [12, 20]
+const TARGET_NODE_ID: int = 7
 
 
 class Node:
@@ -123,14 +122,11 @@ def main() -> int:
             corners[ncorners++] = node
     assert ncorners == array_count(corners)
 
-    while True:
-        # Guess which corner is which
-        top_left = corners[rand() % array_count(corners)]
-        top_right = corners[rand() % array_count(corners)]
-        bottom_left = corners[rand() % array_count(corners)]
-        if dist(top_left, bottom_left) + dist(top_left, top_right) != dist(bottom_left, top_right):
-            # Corners were guessed wrong.
-            continue
+    # Guess which corner is which
+    for i = 0; i < 4*4*4; i++:
+        top_left = corners[i % 4]
+        top_right = corners[(i // 4) % 4]
+        bottom_left = corners[(i // (4*4)) % 4]
 
         offset1 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[1]) - PLACE1
         offset2 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[2]) - PLACE2
@@ -142,6 +138,5 @@ def main() -> int:
         assert 0 <= TARGET_NODE_ID and TARGET_NODE_ID < array_count(nodes)
         xy = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[TARGET_NODE_ID]) - offset1
         printf("%d,%d\n", xy[0], xy[1])  # Output: 12,22
-        break
 
     return 0
