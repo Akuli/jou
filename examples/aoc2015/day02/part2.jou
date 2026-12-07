@@ -1,0 +1,22 @@
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "stdlib/math.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput.txt")
+
+
+def main() -> int:
+    p = &input[0]
+    result = 0
+
+    while *p != '\0':
+        l, w, h: int
+        ret = sscanf(take_line(&p), "%dx%dx%d\n", &l, &w, &h)
+        assert ret == 3
+        result += 2*min(l+w, min(l+h, w+h))
+        result += l*w*h
+
+    printf("%d\n", result)  # Output: 48
+    return 0

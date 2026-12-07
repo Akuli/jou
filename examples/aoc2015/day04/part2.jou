@@ -1,0 +1,48 @@
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "stdlib/ascii.jou"
+import "./md5.jou"
+
+
+global input = embed_text_file("sampleinput.txt")
+#global input = embed_text_file("input.txt")
+
+
+def main() -> int:
+    trim_ascii_whitespace(input)
+
+    # Some timings on my system, with -O1 (the default)
+    #
+    # Simple part1-style: 3.3 seconds
+    # Feeding state and integer separately with md5_update(): 3.3 seconds
+    # Manual string increment instead of snprintf(): 2.8 seconds
+    # md5_update() AND manual string increment: 2.7 seconds
+
+    state = md5_init()
+    md5_update(&state, input, strlen(input))
+
+    number: byte[50] = "0"
+    number_len = 0
+    while True:
+        state2 = state
+        md5_update(&state2, number, number_len)
+        the_md5 = md5_finalize(&state2)
+        if the_md5[0] == 0 and the_md5[1] == 0 and the_md5[2] == 0:
+            printf("%s\n", number)  # Output: 6742839
+            break
+
+        next_number_fits = False
+        for i = number_len - 1; i >= 0; i--:
+            if number[i] < '9':
+                # 18 --> 19
+                number[i]++
+                next_number_fits = True
+                break
+            # 19 --> 20
+            number[i] = '0'
+        if not next_number_fits:
+            # 99 --> 100
+            number[number_len++] = '0'
+            number[0] = '1'
+
+    return 0

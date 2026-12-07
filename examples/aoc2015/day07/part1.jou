@@ -1,0 +1,113 @@
+import "stdlib/io.jou"
+import "stdlib/ascii.jou"
+import "stdlib/assert.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+# Sample input params
+global input = embed_text_file("sampleinput1.txt")
+global samples = ["d", "e", "f", "g", "h", "i", "x", "y"]
+
+# Actual input params
+#global input = embed_text_file("input.txt")
+#global samples = ["a"]
+
+
+enum Operation:
+    And     # out = in1 & in2
+    Or      # out = in1 | in2
+    Not     # out = ~in1
+    LShift  # out = in1 << in2
+    RShift  # out = in1 >> in2
+
+class Gate:
+    in1: byte[6]  # wire name or numeric value
+    in2: byte[6]  # wire name or numeric value
+    out: byte[6]  # wire name or numeric value
+    op: Operation
+    value: uint16
+
+global gates: Gate[500]
+global ngates: int = 0
+
+
+def find_gate_by_out(name: byte*) -> Gate*:
+    for g = &gates[0]; g < &gates[ngates]; g++:
+        if strcmp(g.out, name) == 0:
+            return g
+    return NULL
+
+
+def evaluate(query: byte*) -> uint16:
+    if is_ascii_digit(query[0]):
+        return atoi(query) as uint16
+    else:
+        g = find_gate_by_out(query)
+        assert g != NULL
+        return g.value
+
+def update_gate(g: Gate*) -> bool:
+    match g.op:
+        case Operation.And:
+            result = evaluate(g.in1) & evaluate(g.in2)
+        case Operation.Or:
+            result = evaluate(g.in1) | evaluate(g.in2)
+        case Operation.Not:
+            result = ~evaluate(g.in1)
+        case Operation.LShift:
+            result = evaluate(g.in1) << evaluate(g.in2)
+        case Operation.RShift:
+            result = evaluate(g.in1) >> evaluate(g.in2)
+
+    if g.value != result:
+        g.value = result
+        return True
+    return False
+
+
+def main() -> int:
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+        gate = Gate{}
+        if sscanf(line, "%5s -> %5s\n", gate.in1, gate.out) == 2:
+            # Let's do "| 0" to copy it as is
+            gate.in2 = "0"
+            gate.op = Operation.Or
+        elif sscanf(line, "NOT %5s -> %5s\n", gate.in1, gate.out) == 2:
+            gate.in2 = "0"  # will be ignored
+            gate.op = Operation.Not
+        elif sscanf(line, "%5s AND %5s -> %5s\n", gate.in1, gate.in2, gate.out) == 3:
+            gate.op = Operation.And
+        elif sscanf(line, "%5s OR %5s -> %5s\n", gate.in1, gate.in2, gate.out) == 3:
+            gate.op = Operation.Or
+        elif sscanf(line, "%5s LSHIFT %5s -> %5s\n", gate.in1, gate.in2, gate.out) == 3:
+            gate.op = Operation.LShift
+        elif sscanf(line, "%5s RSHIFT %5s -> %5s\n", gate.in1, gate.in2, gate.out) == 3:
+            gate.op = Operation.RShift
+        else:
+            puts(line)
+            continue
+
+        assert ngates < array_count(gates)
+        gates[ngates++] = gate
+
+    while True:
+        did_something = False
+        for g = &gates[0]; g < &gates[ngates]; g++:
+            if update_gate(g):
+                did_something = True
+        if not did_something:
+            break
+
+    # Output: d: 72
+    # Output: e: 507
+    # Output: f: 492
+    # Output: g: 114
+    # Output: h: 65412
+    # Output: i: 65079
+    # Output: x: 123
+    # Output: y: 456
+    for i = 0; i < array_count(samples); i++:
+        printf("%s: %d\n", samples[i], evaluate(samples[i]))
+    return 0

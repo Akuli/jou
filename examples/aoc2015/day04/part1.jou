@@ -1,0 +1,29 @@
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "stdlib/ascii.jou"
+import "./md5.jou"
+
+
+global input = embed_text_file("sampleinput.txt")
+#global input = embed_text_file("input.txt")
+
+
+def main() -> int:
+    # check that md5 lib is working
+    # Output: 5d41402abc4b2a76b9719d911017c592
+    md5_hello = md5("hello", 5)
+    for i = 0; i < array_count(md5_hello); i++:
+        printf("%02x", md5_hello[i])
+    printf("\n")
+
+    trim_ascii_whitespace(input)
+
+    databuf: byte[100]
+    for i = 0; ; i++:
+        snprintf(databuf, sizeof(databuf), "%s%d", input, i)
+        the_md5 = md5(databuf, strlen(databuf))
+        if the_md5[0] == 0 and the_md5[1] == 0 and the_md5[2] & 0xf0 == 0:
+            printf("%d\n", i)  # Output: 609043
+            break
+
+    return 0

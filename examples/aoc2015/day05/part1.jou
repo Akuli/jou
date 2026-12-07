@@ -1,0 +1,39 @@
+import "stdlib/str.jou"
+import "stdlib/io.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput1.txt")
+
+
+def is_nice(s: byte*) -> bool:
+    wovel_count = 0
+    for i = 0; s[i] != '\0'; i++:
+        if strchr("aeiou", s[i]) != NULL:
+            wovel_count++
+    if wovel_count < 3:
+        return False
+
+    repeat = False
+    for i = 0; s[i] != '\0' and s[i+1] != '\0'; i++:
+        if s[i] == s[i+1]:
+            repeat = True
+            break
+    if not repeat:
+        return False
+
+    return (
+        strstr(s, "ab") == NULL
+        and strstr(s, "cd") == NULL
+        and strstr(s, "pq") == NULL
+        and strstr(s, "xy") == NULL
+    )
+
+
+def main() -> int:
+    p = &input[0]
+    nice_count = 0
+    while *p != '\0':
+        if is_nice(take_line(&p)):
+            nice_count++
+    printf("%d\n", nice_count)  # Output: 2
+    return 0

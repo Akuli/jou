@@ -1,0 +1,43 @@
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/sort.jou"
+
+global input = embed_text_file("sampleinput.txt")
+
+# TODO(Jou): can't use array_count(input) here
+global visited: int[10_000]
+
+
+def pack(x: int, y: int) -> int:
+    return x*1_000_000 + y
+
+def main() -> int:
+    nvisited = 0
+    visited[nvisited++] = pack(0, 0)
+
+    x = [0, 0]
+    y = [0, 0]
+
+    for i = 0; input[i] != '\0'; i++:
+        assert nvisited < array_count(visited)
+        match input[i]:
+            case '^':
+                visited[nvisited++] = pack(x[i%2], --y[i%2])
+            case 'v':
+                visited[nvisited++] = pack(x[i%2], ++y[i%2])
+            case '<':
+                visited[nvisited++] = pack(--x[i%2], y[i%2])
+            case '>':
+                visited[nvisited++] = pack(++x[i%2], y[i%2])
+
+    sort_int32(visited, nvisited)
+
+    unique = 0
+    for start = 0; start < nvisited; start = end:
+        end = start
+        while end < nvisited and visited[start] == visited[end]:
+            end++
+        unique++
+
+    printf("%d\n", unique)  # Output: 3
+    return 0

@@ -1,0 +1,32 @@
+import "stdlib/str.jou"
+import "stdlib/io.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput2.txt")
+
+
+def is_nice(s: byte*) -> bool:
+    found_pair = False
+    for i = 0; s[i] != '\0' and s[i+1] != '\0'; i++:
+        pair = [s[i], s[i+1], '\0']
+        if strstr(&s[i+2], pair) != NULL:
+            found_pair = True
+            break
+
+    found_xyx = False
+    for i = 0; s[i] != '\0' and s[i+1] != '\0' and s[i+2] != '\0'; i++:
+        if s[i] == s[i+2]:
+            found_xyx = True
+            break
+
+    return found_pair and found_xyx
+
+
+def main() -> int:
+    p = &input[0]
+    nice_count = 0
+    while *p != '\0':
+        if is_nice(take_line(&p)):
+            nice_count++
+    printf("%d\n", nice_count)  # Output: 2
+    return 0

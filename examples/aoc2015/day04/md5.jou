@@ -1,0 +1,122 @@
+# Based on https://github.com/bahamas10/c-md5 and https://www.youtube.com/watch?v=s84F99Ae868
+# c-md5 is: Copyright 2026 Dave Eddy <ysap@daveeddy.com> (https://ysap.sh)
+
+import "stdlib/assert.jou"
+import "stdlib/intnative.jou"
+
+
+@public
+class MD5_State:
+    # This assumes little endian
+    union:
+        block_32bit: uint32[16]
+        block_bytes: byte[64]
+
+    block_bytes_index: int
+    byte_count: uint64
+
+    # This assumes little endian
+    union:
+        data_32bit: uint32[4]
+        data_bytes: byte[16]
+
+
+@public  # TODO: why does marking these public make this faster?
+def md5_init() -> MD5_State:
+    return MD5_State{data_32bit = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]}
+
+
+global s: int[64] = [
+    7, 12, 17, 22,  7, 12, 17, 22,  7, 12, 17, 22,  7, 12, 17, 22,
+    5, 9, 14, 20,   5, 9, 14, 20,   5, 9, 14, 20,   5, 9, 14, 20,
+    4, 11, 16, 23,  4, 11, 16, 23,  4, 11, 16, 23,  4, 11, 16, 23,
+    6, 10, 15, 21,  6, 10, 15, 21,  6, 10, 15, 21,  6, 10, 15, 21,
+]
+
+global K: uint32[64] = [
+    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
+    0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+    0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
+    0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+    0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
+    0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+    0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+    0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+    0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+    0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+    0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
+    0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+    0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+    0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+]
+
+def process_block(state: MD5_State*) -> None:
+    # Initialize hash value for this chunk
+    A = state.data_32bit[0]
+    B = state.data_32bit[1]
+    C = state.data_32bit[2]
+    D = state.data_32bit[3]
+
+    # Main loop
+    for i = 0; i < 64; i++:
+        if i < 16:
+            F = (B & C) | ((~B) & D)
+            g = i
+        elif i < 32:
+            F = (D & B) | ((~D) & C)
+            g = (5*i + 1) % 16
+        elif i < 48:
+            F = B ^ C ^ D
+            g = (3*i + 5) % 16
+        else:
+            F = C ^ (B | ~D)
+            g = (7*i) % 16
+
+        F += A + K[i] + state.block_32bit[g]
+        A = D
+        D = C
+        C = B
+
+        B += (F << s[i]) | (F >> (32 - s[i]))
+
+    state.data_32bit += [A, B, C, D]
+
+def process_byte(state: MD5_State*, b: byte) -> None:
+    # store the byte
+    state.block_bytes[state.block_bytes_index++] = b
+
+    # check if we have a full block ready for processing
+    if state.block_bytes_index == 64:
+        process_block(state)
+        state.block_bytes_index = 0
+
+@public  # TODO: why does marking these public make this faster?
+def md5_update(state: MD5_State*, data: byte*, data_len: intnative) -> None:
+    for i = 0; i < data_len; i++:
+        process_byte(state, data[i])
+    state.byte_count += data_len as uint64
+
+
+@public  # TODO: why does marking these public make this faster?
+def md5_finalize(state: MD5_State*) -> byte[16]:
+    # pad it with 1 and then a bunch of 0s
+    process_byte(state, 0x80)
+    while state.block_bytes_index != 56:
+        process_byte(state, 0)
+
+    # append original length in bits as little endian
+    length_in_bits = (state.byte_count * 8) as uint64
+    for pos = 0; pos < 64; pos += 8:
+        process_byte(state, (length_in_bits >> pos) as byte)
+
+    assert state.block_bytes_index == 0
+    return state.data_bytes
+
+
+@public
+def md5(data: byte*, data_len: intnative) -> byte[16]:
+    state = md5_init()
+    md5_update(&state, data, data_len)
+    return md5_finalize(&state)

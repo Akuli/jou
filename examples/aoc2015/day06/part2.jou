@@ -1,0 +1,45 @@
+import "stdlib/io.jou"
+import "stdlib/assert.jou"
+import "stdlib/math.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput2.txt")
+global grid: int[1000][1000]
+
+
+def main() -> int:
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+
+        x1, y1, x2, y2: int
+        if sscanf(line, "turn on %d,%d through %d,%d", &x1, &y1, &x2, &y2) == 4:
+            for y = min(y1,y2); y <= max(y1,y2); y++:
+                assert 0 <= y and y < array_count(grid)
+                for x = min(x1,x2); x <= max(x1,x2); x++:
+                    assert 0 <= x and x < array_count(grid[0])
+                    grid[y][x]++
+        elif sscanf(line, "turn off %d,%d through %d,%d", &x1, &y1, &x2, &y2) == 4:
+            for y = min(y1,y2); y <= max(y1,y2); y++:
+                assert 0 <= y and y < array_count(grid)
+                for x = min(x1,x2); x <= max(x1,x2); x++:
+                    assert 0 <= x and x < array_count(grid[0])
+                    if grid[y][x] != 0:
+                        grid[y][x]--
+        elif sscanf(line, "toggle %d,%d through %d,%d", &x1, &y1, &x2, &y2) == 4:
+            for y = min(y1,y2); y <= max(y1,y2); y++:
+                assert 0 <= y and y < array_count(grid)
+                for x = min(x1,x2); x <= max(x1,x2); x++:
+                    assert 0 <= x and x < array_count(grid[0])
+                    grid[y][x] += 2
+        else:
+            puts(line)
+
+    n = 0
+    for y = 0; y < array_count(grid); y++:
+        for x = 0; x < array_count(grid[0]); x++:
+            n += grid[y][x]
+    printf("%d\n", n)  # Output: 1300
+
+    return 0
