@@ -3,10 +3,8 @@
 The analyzer is the part of the language server that finds errors in your code.
 In the future, the same analyzer will be used in the Jou compiler to reduce code duplication.
 
-The main challenge with designing the analyzer is making it respond fast enough
-to small source code edits (e.g. user presses a key).
-Specifically, the design goals are:
-- Fast enough on large Jou projects
+The design goals are:
+- Fast enough: no noticeable lag when typing to editor, even in a large Jou project
 - Simple design: no version numbers, timestamps, or full-blown query engine
 - Memory usage does not grow significantly if the langserver is used for a long time
 - The langserver is easy to work on (for example, types can be compared with `==` operator)
@@ -81,12 +79,6 @@ but later it may be extended to more than diagnostics, such as:
     (useful for hovers, or if joulsp is later turned into a Jou compiler)
 - Jump-to-definition information for local variables
 
-The langserver never forgets about a file entirely:
-if a file has been a part of the project at some point, a `JouFile` remains in memory.
-I don't think this will be a problem, and if it is, this can be cleaned up later.
-This also means that each `JouFile` doesn't need its own allocator.
-Just use `malloc()` for allocations tied to a `JouFile`.
-
 
 ## The `analyze()` function
 
@@ -109,6 +101,8 @@ Inputs of `analyze()`:
 
 First, for each file in the array given to `analyze()`, a corresponding `JouFile*` is created if it doesn't exist yet.
 A `JouFile*` means a file in the analyzer state.
+
+TODO: VfsFile and JouFile were combined...
 
 Next `analyze()` parses all files whose content has changed since last time
 (VFS provides a content hash for quickly checking this) and all newly added files.
