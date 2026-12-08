@@ -1,0 +1,144 @@
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "stdlib/mem.jou"
+
+import "../utils.jou"
+
+
+## Actual input params
+#global input = embed_text_file("input.txt")
+#const PLACE1: int[2] = [47, 30]
+#const PLACE2: int[2] = [29, 59]
+#const PLACE3: int[2] = [56, 35]
+#const TARGET_NODE_ID: int = 2026
+
+# Sample input params
+global input = embed_text_file("sampleinput.txt")
+const PLACE1: int[2] = [11, 20]
+const PLACE2: int[2] = [10, 22]
+const PLACE3: int[2] = [12, 20]
+const TARGET_NODE_ID: int = 7
+
+
+class Node:
+    neighbors: Node*[4]
+    num_neighbors: int
+    mark: bool
+    next_mark: bool
+
+
+# Number of nodes in actual input: 1681 = 41*41
+# Smallest node ID number is 1
+# Biggest node ID number is 2026
+global nodes: Node[2030]
+
+def add_edge(a: Node*, b: Node*) -> None:
+    assert a.num_neighbors < array_count(a.neighbors)
+    assert b.num_neighbors < array_count(b.neighbors)
+    a.neighbors[a.num_neighbors++] = b
+    b.neighbors[b.num_neighbors++] = a
+
+
+def mark_neighbors() -> None:
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        node.next_mark = False
+
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        if node.mark:
+            for i = 0; i < node.num_neighbors; i++:
+                node.neighbors[i].next_mark = True
+
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        if node.next_mark:
+            node.mark = True
+
+# Manhattan distance between nodes
+def dist(a: Node*, b: Node*) -> int:
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        node.mark = False
+    a.mark = True
+
+    dist = 0
+    while not b.mark:
+        mark_neighbors()
+        dist++
+    return dist
+
+
+# Returns the coordinates of a given node with extra offset.
+#
+# The offset is caused by two things:
+#   - Top left is not necessarily (0,0).
+#   - Adding the distances brings in an extra side length (before the division).
+#
+# For example, in this situation, this function says that the y coordinate of
+# point P is (3+2)//2 = 2:
+#
+#        3     2
+#   o===o===o,==o
+#   :   :   ||  :
+#   o . o . P . o
+#   :   :   :   :
+#   o . o . o . o
+#   :   :   :   :
+#   o . o . o . o
+#
+# If P moves down, the returned y coordinate increases to (4+3)//2 = 3:
+#
+#         4   3
+#   o===o===o,==o
+#   :   :   ||  :
+#   o . o . ||. o
+#   :   :   ||  :
+#   o . o . P . o
+#   :   :   :   :
+#   o . o . o . o
+#
+def get_xy_with_offset(top_left: Node*, top_right: Node*, bottom_left: Node*, node: Node*) -> int[2]:
+    x = (dist(top_left, node) + dist(bottom_left, node)) // 2
+    y = (dist(top_left, node) + dist(top_right, node)) // 2
+    return [x, y]
+
+
+def main() -> int:
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+        i1 = atoi(line)
+        assert 0 <= i1 and i1 < array_count(nodes)
+        for ptr = strstr(line, "-"); ptr != NULL; ptr = strstr(ptr, ","):
+            ptr++  # skip '-' or ','
+            i2 = atoi(ptr)
+            assert 0 <= i2 and i2 < array_count(nodes)
+            add_edge(&nodes[i1], &nodes[i2])
+
+    # Find corners
+    corners: Node*[4]
+    ncorners = 0
+    for node = &nodes[0]; node < array_end(nodes); node++:
+        if node.num_neighbors == 2:
+            assert ncorners < array_count(corners)
+            corners[ncorners++] = node
+    assert ncorners == array_count(corners)
+
+    # Guess which corner is which
+    for i1 = 0; i1 < 4; i1++:
+        for i2 = 0; i2 < 4; i2++:
+            for i3 = 0; i3 < 4; i3++:
+                if i1 != i2 and i1 != i3 and i2 != i3:
+                    top_left = corners[i1]
+                    top_right = corners[i2]
+                    bottom_left = corners[i3]
+
+                    offset1 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[1]) - PLACE1
+                    offset2 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[2]) - PLACE2
+                    offset3 = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[3]) - PLACE3
+
+                    if memcmp(offset1, offset2, sizeof(offset1)) == 0 and memcmp(offset2, offset3, sizeof(offset2)) == 0:
+                        # Offsets are consistent with each other, corners are correct
+                        assert 0 <= TARGET_NODE_ID and TARGET_NODE_ID < array_count(nodes)
+                        xy = get_xy_with_offset(top_left, top_right, bottom_left, &nodes[TARGET_NODE_ID]) - offset1
+                        printf("%d,%d\n", xy[0], xy[1])  # Output: 12,22
+
+    return 0

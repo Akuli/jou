@@ -1,0 +1,79 @@
+import "stdlib/assert.jou"
+import "stdlib/math.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput.txt")
+
+
+def reduce_index(seed_len: int, i: int64*) -> bool:
+    if *i < seed_len:
+        # Done
+        return False
+
+    # Find out which step created string[i].
+    # After steps 1,2,3,...,n, the length of the string is:
+    #
+    #   f(n) = seed_len + 1 + 2 + 3 + ... + n = seed_len + (n*(n+1))/2
+    #
+    # We want the smallest n such that i < f(n). In other words, f(n) >= i+1.
+    # Solving the equation f(x) = i+1 gives:
+    #
+    #   seed_len + (x*(x+1))/2 = i+1
+    #
+    #   x^2 + x = 2*(i+1 - seed_len)
+    #
+    #   x^2 + x + 2*(seed_len-i-1) = 0
+    #
+    #   x = (-1 + sqrt(1 + 8*(i+1-seed_len))) / 2
+    #
+    # where + in front of sqrt must be chosen to get a positive x.
+    x = (-1 + sqrt(1 + 8*(*i+1-seed_len))) / 2
+    n = ceil(x) as int64
+    #printf("Letter at %lld came from step %lld.\n", *i, n)
+
+    # Check that we got the correct n from floating-point arithmetic
+    assert n >= 1
+    assert seed_len + (n-1)*n//2 < *i+1
+    assert seed_len + n*(n+1)//2 >= *i+1
+
+    # How long was the password before step n?
+    prev_len = seed_len + (n-1)*n//2
+
+    # Among the letters that were added at step n, which one was it?
+    relative_i = *i - prev_len
+    assert relative_i >= 0
+    assert relative_i < n
+
+    # String of length n was taken starting at n-1 and reversed
+    *i = (n-1) + ((n-1) - relative_i)
+    return True
+
+
+def main() -> int:
+    p = &input[0]
+
+    seed = take_line(&p)
+    assert starts_with(seed, "Seed: ")
+    seed = &seed[6]
+
+    pw_start_string = take_line(&p)
+    assert starts_with(pw_start_string, "Password start: ")
+    pw_start: int64 = atoi(&pw_start_string[16]) - 1  # AoC uses 1-based indexing
+    pw_start += 100000000000000
+
+    pw_len_string = take_line(&p)
+    assert starts_with(pw_len_string, "Password length: ")
+    pw_len = atoi(&pw_len_string[17])
+
+    for i = pw_start; i < pw_start + pw_len; i++:
+        reduced_i = i
+        while reduce_index(strlen(seed) as int, &reduced_i):
+            pass
+        assert 0 <= reduced_i and reduced_i < strlen(seed)
+        # Output: edebcaac
+        putchar(seed[reduced_i])
+    putchar('\n')
+
+    return 0

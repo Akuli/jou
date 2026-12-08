@@ -1,0 +1,84 @@
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "stdlib/math.jou"
+
+global input = "[9] [*9] [/2] [1->9] [oct] [bksp]"
+#global input = embed_text_file("input.txt")
+
+
+global reachable: bool[10_000]
+global answer: int = 0
+
+def reach(n: int) -> None:
+    assert n >= 0
+    if n < array_count(reachable) and not reachable[n]:
+        reachable[n] = True
+        answer += n
+
+
+def digit(d: int) -> None:
+    for i = 0; i < array_count(reachable); i++:
+        if reachable[i]:
+            reach(10*i + d)
+
+def replace(d1: int, d2: int) -> None:
+    for i = 0; i < array_count(reachable); i++:
+        if reachable[i]:
+            n = i
+            for pow10 = 1; pow10 <= max(n,1); pow10 *= 10:
+                if (n // pow10) % 10 == d1:
+                    n -= d1 * pow10
+                    n += d2 * pow10
+            reach(n)
+
+def multiply(d: int) -> None:
+    for i = 0; i < array_count(reachable); i++:
+        if reachable[i]:
+            reach(i*d)
+
+def divide(d: int) -> None:
+    assert d != 0
+    for i = 0; i < array_count(reachable); i++:
+        if reachable[i]:
+            reach(i//d)
+
+def octal_round_trip() -> None:
+    buf: byte[100]
+    for i = 0; i < array_count(reachable); i++:
+        if reachable[i]:
+            sprintf(buf, "%o", i)
+            reach(atoi(buf))
+
+def press_button() -> None:
+    for p = &input[0]; p != NULL; p = strstr(&p[1], "["):
+        d, d1, d2: int
+        end: byte
+
+        if sscanf(p, "[%d%c", &d, &end) == 2 and end == ']':
+            digit(d)
+        elif sscanf(p, "[%d->%d%c", &d1, &d2, &end) == 3 and end == ']':
+            replace(d1, d2)
+        elif sscanf(p, "[*%d%c", &d, &end) == 2 and end == ']':
+            multiply(d)
+        elif sscanf(p, "[/%d%c", &d, &end) == 2 and end == ']':
+            divide(d)
+        elif starts_with(p, "[bksp]"):
+            divide(10)
+        elif starts_with(p, "[oct]"):
+            octal_round_trip()
+        else:
+            printf("*** UNKNOWN: %.*s\n", (strcspn(p, "]") + 1) as int, p)
+
+
+def main() -> int:
+    reachable[0] = True
+    prev_ans = -1
+
+    while prev_ans != answer:
+        prev_ans = answer
+        press_button()
+
+    printf("%d\n", answer)  # Output: 35332647
+
+    return 0

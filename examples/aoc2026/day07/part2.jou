@@ -1,0 +1,161 @@
+import "stdlib/ascii.jou"
+import "stdlib/io.jou"
+import "stdlib/mem.jou"
+import "stdlib/math.jou"
+import "stdlib/assert.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput2.txt")
+#global input = embed_text_file("input.txt")
+
+
+const MAX_VARIABLES: int = 1000
+
+class Equation:
+    coeffs: double[MAX_VARIABLES]
+    # We do the same operations with two right hand sides (x and y coordinates)
+    rhs_x: double
+    rhs_y: double
+
+global equations: Equation[1000]
+global num_equations: int = 0
+
+# Variable names are not used when solving
+global varnames: byte[20][MAX_VARIABLES]
+
+
+def varname_to_index(varname: byte*) -> int:
+    assert varname[0] != '\0'
+
+    for i = 0; i < array_count(varnames); i++:
+        if strcmp(varnames[i], varname) == 0:
+            return i
+        if varnames[i][0] == '\0':
+            snprintf(varnames[i], sizeof(varnames[i]), "%s", varname)
+            return i
+
+    assert False  # too many variables
+
+
+@public  # silence unused function warning
+def dump_equations() -> None:
+    for x = 0; x < array_count(varnames) and varnames[x][0] != '\0'; x++:
+        printf(" %6s", varnames[x])
+    printf("\n")
+
+    for y = 0; y < num_equations; y++:
+        for x = 0; x < array_count(varnames) and varnames[x][0] != '\0'; x++:
+            printf(" %6.2f", equations[y].coeffs[x])
+        printf(" = %6.2f %6.2f\n", equations[y].rhs_x, equations[y].rhs_y)
+    printf("\n")
+
+
+def gaussian_elimination(column: int, eq_skip_count: int) -> bool:
+    assert 0 <= column and column < MAX_VARIABLES
+    assert 0 <= eq_skip_count and eq_skip_count <= num_equations
+
+    if eq_skip_count == num_equations:
+        return False
+
+    # Pick equation that has coefficient with biggest absolute value
+    best_eq = &equations[eq_skip_count]
+    for eq = best_eq; eq < &equations[num_equations]; eq++:
+        if fabs(eq.coeffs[column]) > fabs(best_eq.coeffs[column]):
+            best_eq = eq
+
+    # Move best equation to start
+    memswap(best_eq, &equations[eq_skip_count], sizeof(*best_eq))
+    best_eq = &equations[eq_skip_count]
+
+    # Normalize the equation to have 1 in the column
+    normalizer = best_eq.coeffs[column]
+    if fabs(normalizer) < 1e-5:
+        # Zero column
+        return False
+    #best_eq.coeffs /= normalizer  # TODO(Jou): why this took many seconds compile time?
+    for i = 0; i < array_count(best_eq.coeffs); i++:
+        best_eq.coeffs[i] /= normalizer
+    best_eq.rhs_x /= normalizer
+    best_eq.rhs_y /= normalizer
+
+    # Adjust other equations so that the column contains zeros
+    for eq = &best_eq[1]; eq < &equations[num_equations]; eq++:
+        c = eq.coeffs[column]
+        for i = 0; i < array_count(best_eq.coeffs); i++:
+            eq.coeffs[i] -= c * best_eq.coeffs[i]
+        eq.rhs_x -= c * best_eq.rhs_x
+        eq.rhs_y -= c * best_eq.rhs_y
+
+    return True
+
+
+def set_value(column: int, x: double, y: double) -> None:
+    for eq = &equations[0]; eq < &equations[num_equations]; eq++:
+        eq.rhs_x -= eq.coeffs[column] * x
+        eq.rhs_y -= eq.coeffs[column] * y
+        eq.coeffs[column] = 0
+
+
+def main() -> int:
+    input_ptr = &input[0]
+    while *input_ptr != '\0':
+        line = take_line(&input_ptr)
+        if strstr(line, "#") != NULL:
+            *strstr(line, "#") = '\0'
+        trim_ascii_whitespace(line)
+        if *line == '\0':
+            continue
+
+        assert num_equations < array_count(equations)
+        eq = &equations[num_equations++]
+
+        name1, name2, name3: byte[20]
+        offset_x, offset_y: int
+        if sscanf(line, "%19s is %d,%d from %19s", name1, &offset_x, &offset_y, name2) == 4:
+            # The equation is: x1 = x2 + offset_x
+            # We store it as:  1*x1 + (-1)*x2 = offset_x
+            eq.coeffs[varname_to_index(name1)] = 1
+            eq.coeffs[varname_to_index(name2)] = -1
+            eq.rhs_x = offset_x
+            eq.rhs_y = offset_y
+        elif sscanf(line, "%19s is at %d,%d", name1, &offset_x, &offset_y) == 3:
+            # Trivial equation: x1 = c
+            eq.coeffs[varname_to_index(name1)] = 1
+            eq.rhs_x = offset_x
+            eq.rhs_y = offset_y
+        elif sscanf(line, "%19s is between %19s and %19s", name1, name2, name3) == 3:
+            # The equation is: x1 = (x2 + x3) / 2
+            # We store it as:  2*x1 + (-1)*x2 + (-1)*x3 = 0
+            eq.coeffs[varname_to_index(name1)] = 2
+            eq.coeffs[varname_to_index(name2)] = -1
+            eq.coeffs[varname_to_index(name3)] = -1
+        else:
+            printf("parse error: %s\n", line)
+            assert False
+
+    pivot_columns: int[MAX_VARIABLES]
+    num_pivot_columns = 0
+
+    # Make upper triangular matrix
+    for column = 0; column < MAX_VARIABLES and varnames[column][0] != '\0'; column++:
+        if gaussian_elimination(column, num_pivot_columns):
+            assert num_pivot_columns < array_count(pivot_columns)
+            pivot_columns[num_pivot_columns++] = column
+        else:
+            # There's not enough info to determine values of all variables.
+            # Just assume zero so we can get the right answer for other variables.
+            set_value(column, 0, 0)
+
+    assert num_pivot_columns <= num_equations
+    for y = num_pivot_columns - 1; y >= 0; y--:
+        column = pivot_columns[y]
+        x_value = equations[y].rhs_x
+        y_value = equations[y].rhs_y
+        if strcmp(varnames[column], "X") == 0:
+            assert fabs(x_value - round(x_value)) < 1e-5
+            assert fabs(y_value - round(y_value)) < 1e-5
+            printf("X = %.0f,%.0f\n", x_value, y_value)  # Output: X = 412,434
+        set_value(column, x_value, y_value)
+
+    return 0
