@@ -5,8 +5,8 @@ import "stdlib/mem.jou"
 import "stdlib/str.jou"
 import "../utils.jou"
 
-global input = embed_text_file("sampleinput.txt")
-#global input = embed_text_file("input.txt")
+#global input = embed_text_file("sampleinput.txt")
+global input = embed_text_file("input.txt")
 
 const SIZE: int = 150    # actual input is 140x140
 
@@ -175,6 +175,7 @@ def change_dir(dir: uint8*, grid_value: uint8) -> bool:
 
 
 global DEBUG = False
+global PROGRESS = True
 
 def looks_like_big_cycle(grid: uint8[SIZE]*, width: int, height: int, start_x: int, start_y: int, full_cycle_len: int) -> bool:
     # Check that we have '#' on the edges
@@ -318,7 +319,7 @@ def main() -> int:
                 best_next = &dots[k]
         if best_next != NULL:
             memswap(&dots[i], best_next, sizeof(*best_next))
-            accumulator = 0.5*accumulator + 0.5*dots[i]
+            accumulator = 0.7*accumulator + 0.3*dots[i]
 
     # Set dots to 0xff (i.e. could be anything)
     # This makes it easier to identify dots later.
@@ -344,10 +345,13 @@ def main() -> int:
     dot_cycle: uint8[7] = [parse('|'), parse('-'), parse('J'), parse('L'), parse('7'), parse('F'), parse('.')]
 
     # Depth first search, but without recursion because my input has 1893 dots
-    dot = &dots[0]
-    while dot < &dots[ndots]:
-        x = (*dot)[0]
-        y = (*dot)[1]
+    i_dot = 0
+    best_progress = 0
+    while i_dot < ndots:
+        x = dots[i_dot][0]
+        y = dots[i_dot][1]
+        if DEBUG:
+            printf("i_dot=%d x=%d y=%d\n", i_dot, x, y)
 
         # Try the next alternative for current dot place
         found = False
@@ -364,20 +368,24 @@ def main() -> int:
 
         if grid[y][x] == 0xff:
             # Nothing works for current cell, backtrack out of it
-            dot--
-            assert dot >= &dots[0]  # If this fails, no full cycle was found
+            i_dot--
+            assert i_dot >= 0  # If this fails, no full cycle was found
             if DEBUG:
                 printf("  backtrack out\n")
         elif looks_like_big_cycle(grid, width, height, x, y, full_cycle_len):
             # LGTM
-            dot++
+            i_dot++
             if DEBUG:
                 printf("  lgtm\n")
         else:
             if DEBUG:
                 printf("  cycle error\n")
-        if DEBUG:
-            getchar()
+#        if DEBUG:
+#            getchar()
+        if PROGRESS and i_dot > best_progress:
+            print_grid(grid, width, height)
+            printf("Progress: %d/%d\n\n", i_dot, ndots)
+            best_progress = i_dot
 
     if DEBUG:
         print_grid(grid, width, height)
