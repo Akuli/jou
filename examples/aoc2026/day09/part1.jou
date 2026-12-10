@@ -219,33 +219,31 @@ def main() -> int:
 
     count = 100
     while count --> 0:
-        count2 = 2
-        while count2 --> 0:
-            for rotate_count = 0; rotate_count < 4; rotate_count++:
-                rotate90(grid, &width, &height)
+        for rotate_count = 0; rotate_count < 4; rotate_count++:
+            rotate90(grid, &width, &height)
 
-                for y = 0; y < height; y++:
-                    for x = 0; x+1 < width; x++:
-                        # If right neighbor can't go left, then this square can't go right
-                        if grid[y][x+1] & LEFT == 0:
-                            grid[y][x] &= ~RIGHT
-                        # If right neighbor surely goes left, then this surely goes right
-                        if grid[y][x+1] & NO_LEFT == 0:
-                            grid[y][x] &= ~NO_RIGHT
+            for y = 0; y < height; y++:
+                for x = 0; x+1 < width; x++:
+                    # If right neighbor can't go left, then this square can't go right
+                    if grid[y][x+1] & LEFT == 0:
+                        grid[y][x] &= ~RIGHT
+                    # If right neighbor surely goes left, then this surely goes right
+                    if grid[y][x+1] & NO_LEFT == 0:
+                        grid[y][x] &= ~NO_RIGHT
 
-                for y = 0; y < height; y++:
-                    for x = 0; x < width; x++:
-                        p = &grid[y][x]
-                        # If we know only two places where it might go, then that's it
-                        if popcount8(*p & 0xf) == 2:
-                            *p &= 0xf
-                            *p |= (~*p) << 4  # set "no" flags for other sides
-                        # If we know two places where it surely goes, then other places are impossible
-                        if popcount8(*p & ~(*p >> 4) & 0xf) == 2:
-                            *p &= ~(*p >> 4) & 0xf
-                            *p |= (~*p) << 4  # set "no" flags for other sides
+            for y = 0; y < height; y++:
+                for x = 0; x < width; x++:
+                    p = &grid[y][x]
+                    # If we know only two places where it might go, then that's it
+                    if popcount8(*p & 0xf) == 2:
+                        *p &= 0xf
+                        *p |= (~*p) << 4  # set "no" flags for other sides
+                    # If we know two places where it surely goes, then other places are impossible
+                    if popcount8(*p & ~(*p >> 4) & 0xf) == 2:
+                        *p &= ~(*p >> 4) & 0xf
+                        *p |= (~*p) << 4  # set "no" flags for other sides
 
-            hflip(grid, width, height)
+        hflip(grid, width, height)
 
     #print_grid_big(grid, width, height)
 
