@@ -1,4 +1,6 @@
 import "stdlib/io.jou"
+import "stdlib/list.jou"
+import "stdlib/random.jou"
 import "stdlib/process.jou"
 import "stdlib/math.jou"
 import "stdlib/assert.jou"
@@ -71,11 +73,13 @@ def parse(letter: byte) -> uint8:
 
 global the_highlight: int*
 
-def print_grid(grid: uint8[SIZE]*, width: int, height: int) -> None:
-    for y = 0; y < height; y++:
+def print_grid(grid: uint8[SIZE]*, width: int, height: int, visited: bool[SIZE]*) -> None:
+    for y = 0; y < height and y < 100; y++:
         for x = 0; x < width; x++:
             if the_highlight != NULL and x == the_highlight[0] and y == the_highlight[1]:
                 printf("\x1b[43m%c\x1b[0m", unparse(grid[y][x]))
+            elif visited != NULL and visited[y][x]:
+                printf("\x1b[44m%c\x1b[0m", unparse(grid[y][x]))
             else:
                 putchar(unparse(grid[y][x]))
         putchar('\n')
@@ -135,110 +139,8 @@ def popcount8(n: uint8) -> int:
     return (n & 0xf) + (n >> 4)
 
 
-def change_dir(dir: uint8*, grid_value: uint8) -> bool:
-    match unparse(grid_value):
-        # I tried to do this cleverly but couldn't
-        case 'L':
-            if *dir == LEFT:
-                *dir = UP
-            elif *dir == DOWN:
-                *dir = RIGHT
-            else:
-                return False
-        case 'J':
-            if *dir == RIGHT:
-                *dir = UP
-            elif *dir == DOWN:
-                *dir = LEFT
-            else:
-                return False
-        case '7':
-            if *dir == RIGHT:
-                *dir = DOWN
-            elif *dir == UP:
-                *dir = LEFT
-            else:
-                return False
-        case 'F':
-            if *dir == LEFT:
-                *dir = DOWN
-            elif *dir == UP:
-                *dir = RIGHT
-            else:
-                return False
-        case '|':
-            if *dir != UP and *dir != DOWN:
-                return False
-        case '-':
-            if *dir != LEFT and *dir != RIGHT:
-                return False
-        case '#' | '.':
-            return False
-        case _:
-            printf("not impl: %c\n", unparse(grid_value))
-            assert False
-    return True
 
-
-global DEBUG = False
-global PROGRESS = True
-
-def looks_like_big_cycle(grid: uint8[SIZE]*, width: int, height: int, start_x: int, start_y: int, full_cycle_len: int) -> bool:
-    # Check that we have '#' on the edges
-    for y = 0; y < height; y++:
-        for x = 0; x < width; x++:
-            if x == 0 or x == width-1 or y == 0 or y == height-1:
-                assert grid[y][x] == parse('#')
-
-    # Two of UP,DOWN,LEFT,RIGHT should be set
-    assert popcount8(grid[start_y][start_x] & 0xf) == 2
-
-    for start_dir: uint8 = 1; start_dir <= 0xf; start_dir <<= 1:
-        if grid[start_y][start_x] & start_dir == 0:
-            continue
-
-        x = start_x
-        y = start_y
-        dir = start_dir
-        for nsteps = 1; nsteps <= full_cycle_len; nsteps++:
-            if grid[y][x] & dir == 0:
-                #printf("  cycle error: start dir %d, at (%d,%d), can't move to dir %d after %d steps\n", start_dir, x, y, dir, nsteps-1)
-                # can't move into that direction here
-                return False
-
-            match dir:
-                case UP:
-                    y--
-                case DOWN:
-                    y++
-                case LEFT:
-                    x--
-                case RIGHT:
-                    x++
-                case _:
-                    return False
-
-            if x == start_x and y == start_y and nsteps < full_cycle_len:
-#                if DEBUG:
-#                    printf("  nope: back to start %d,%d after %d steps (start_dir = %d)\n", x, y, nsteps, start_dir)
-                return False
-
-            if unparse(grid[y][x]) == '.':
-                # incomplete path, lgtm so far
-                break
-
-            #printf("  changing dir from %d... %c\n", dir, unparse(grid[y][x]))
-            if not change_dir(&dir, grid[y][x]):
-                return False
-            #printf("  changed to dir %d\n", dir)
-
-    # Looks good (although possibly incomplete) in both directions
-    return True
-
-
-def dist(a: double[2], b: int[2]) -> double:
-    return hypot(a[0]-b[0], 2*(a[1]-b[1]))
-
+declare usleep(usec: uint32) -> int
 
 def main() -> int:
     grid: uint8[SIZE][SIZE]
@@ -305,100 +207,77 @@ def main() -> int:
                     *p &= ~(*p >> 4) & 0xf
                     *p |= (~*p) << 4  # set "no" flags for other sides
 
-    # Find all the remaining dot places and set them to 0xff (i.e. could be anything)
-    # This makes it easier to identify dots later.
-    dots: int[2][2000]
-    ndots = 0
-    for y = 0; y < height; y++:
-        for x = 0; x < width; x++:
-            if unparse(grid[y][x]) == '.':
-                assert ndots < array_count(dots)
-                dots[ndots++] = [x, y]
+    #orig_grid = grid    # TODO(Jou): why this compile very slow?
+    orig_grid: uint8[SIZE][SIZE]
+    assert sizeof(orig_grid) == sizeof(grid)
+    memcpy(orig_grid, grid, sizeof(grid))
 
-    # Sort dots so that they are somewhat close to each other.
-    # A bit dumb algorithm. Connected components would be better.
-    accumulator: double[2] = [0, 0]
-    for i = 0; i < ndots; i++:
-        best_next: int[2]* = NULL
-        for k = i; k < ndots; k++:
-            if best_next == NULL or dist(accumulator, dots[k]) < dist(accumulator, *best_next):
-                best_next = &dots[k]
-        if best_next != NULL:
-            memswap(&dots[i], best_next, sizeof(*best_next))
-            accumulator = 0.7*accumulator + 0.3*dots[i]
+    print_grid(grid, width, height, NULL)
 
-    # Set dots to 0xff (i.e. could be anything)
-    # This makes it easier to identify dots later.
-    # TODO: this still needed?
-    for dot = &dots[0]; dot < &dots[ndots]; dot++:
-        x = (*dot)[0]
-        y = (*dot)[1]
-        grid[y][x] = 0xff
+    visited: bool[SIZE][SIZE]
+    memset(visited, 0, sizeof(visited))
+    visited[y][x] = True
+    visited_list = List[int[2]]{}
 
-    #print_grid(grid, width, height)
+    # F in top left corner
+    assert grid[1][1] == RIGHT | DOWN | NO_UP | NO_LEFT
+    visited_list.append([1, 1])
 
-    # Find length of the cycle we want
-    full_cycle_len = 0
-    for y = 0; y < height; y++:
-        for x = 0; x < width; x++:
-            if unparse(grid[y][x]) != '#':
-                full_cycle_len++
+    while True:
+        dirs = [UP, LEFT, DOWN, RIGHT]
 
-    # Output: Trying to fill in 32 dots to get cycle of length 98
-    printf("Trying to fill in %d dots to get cycle of length %d\n", ndots, full_cycle_len)
+        # shuffle it
+        memswap(&dirs[3], &dirs[rand() % 4], sizeof(dirs[0]))
+        memswap(&dirs[2], &dirs[rand() % 3], sizeof(dirs[0]))
+        memswap(&dirs[1], &dirs[rand() % 2], sizeof(dirs[0]))
 
-    # Stuff we could replace dots with
-    dot_cycle: uint8[7] = [parse('|'), parse('-'), parse('J'), parse('L'), parse('7'), parse('F'), parse('.')]
+        x = visited_list.end()[-1][0]
+        y = visited_list.end()[-1][1]
+        moved = False
 
-    # Depth first search, but without recursion because my input has 1893 dots
-    i_dot = 0
-    best_progress = 0
-    while i_dot < ndots:
-        x = dots[i_dot][0]
-        y = dots[i_dot][1]
-        if DEBUG:
-            printf("i_dot=%d x=%d y=%d\n", i_dot, x, y)
+        for dir = &dirs[0]; dir < &dirs[4]; dir++:
+            dx = (((*dir & RIGHT) // RIGHT) as int) - (((*dir & LEFT) // LEFT) as int)
+            dy = (((*dir & DOWN) // DOWN) as int) - (((*dir & UP) // UP) as int)
+            #printf("dx=%d dy=%d\n", dx, dy)
+            if x+dx == visited_list.end()[-1][0] and y+dy == visited_list.end()[-1][1]:
+                #printf("  refusing to go back to where we came from\n")
+                continue
 
-        # Try the next alternative for current dot place
-        found = False
-        for i = 0; i < array_count(dot_cycle); i++:
-            if grid[y][x] == dot_cycle[i]:
-                grid[y][x] = dot_cycle[(i+1) % array_count(dot_cycle)]
-                if DEBUG:
-                    printf("put %c to (%d,%d)\n", unparse(grid[y][x]), x, y)
-                found = True
-                break
-        assert found
-        if DEBUG:
-            print_grid(grid, width, height)
+            opposite_dir = (*dir >> 2) | ((*dir << 2) & 0xf)
+            if grid[y+dy][x+dx] & opposite_dir == 0:
+                #printf("  doesn't allow entering from that direction\n")
+                continue
 
-        if grid[y][x] == 0xff:
-            # Nothing works for current cell, backtrack out of it
-            i_dot--
-            assert i_dot >= 0  # If this fails, no full cycle was found
-            if DEBUG:
-                printf("  backtrack out\n")
-        elif looks_like_big_cycle(grid, width, height, x, y, full_cycle_len):
-            # LGTM
-            i_dot++
-            if DEBUG:
-                printf("  lgtm\n")
-        else:
-            if DEBUG:
-                printf("  cycle error\n")
-#        if DEBUG:
-#            getchar()
-        if PROGRESS and i_dot > best_progress:
-            the_highlight = dots[i_dot-1]
-            print_grid(grid, width, height)
+            if visited[y+dy][x+dx]:
+                #printf("  visited\n")
+                continue
+
+            x += dx
+            y += dy
+            visited[y][x] = True
+            visited_list.append([x, y])
+
+            the_highlight = visited_list.end()[-1]
+            print_grid(grid, width, height, visited)
             the_highlight = NULL
-            printf("Progress: %d/%d\n", i_dot, ndots)
-            best_progress = i_dot
-#            if getchar() == EOF:
-#                exit(1)
 
-    if DEBUG:
-        print_grid(grid, width, height)
+            moved = True
+
+            usleep(10000)
+            break
+
+        if not moved:
+            # backtrack random amount... this is dumb
+            n = (visited_list.len - 1) // (1 + (rand() % visited_list.len))
+            assert n < visited_list.len
+            while n --> 0:
+                unvisit = visited_list.pop()
+                assert visited[unvisit[1]][unvisit[0]]
+                visited[unvisit[1]][unvisit[0]] = False
+                grid[unvisit[1]][unvisit[0]] = orig_grid[unvisit[1]][unvisit[0]]
+            assert visited_list.len >= 1
+
+    return 0
 
     # Undo the padding we did
     assert width > 2
@@ -419,7 +298,7 @@ def main() -> int:
     # Output: |||F7|LJLJ
     # Output: |||||L---7
     # Output: LJLJL----J
-    print_grid(grid, width, height)
+    print_grid(grid, width, height, NULL)
 
     result: int64 = 0
     for y = 0; y < height; y++:
