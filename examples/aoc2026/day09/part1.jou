@@ -1,0 +1,298 @@
+import "stdlib/io.jou"
+import "stdlib/assert.jou"
+import "stdlib/mem.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput.txt")
+
+const SIZE: int = 150    # actual input is 140x140
+
+# bitflags describing where we could possibly go
+# Note that rotate90() relies on the order.
+const UP: uint8 = 0x01  # this flag means: it is possible that we go up
+const LEFT: uint8 = 0x02
+const DOWN: uint8 = 0x04
+const RIGHT: uint8 = 0x08
+const NO_UP: uint8 = 0x10  # this flag means: it is possible that we don't go up
+const NO_LEFT: uint8 = 0x20
+const NO_DOWN: uint8 = 0x40
+const NO_RIGHT: uint8 = 0x80
+
+const BLOCKER: uint8 = 0xf0  # the '#', aka NO_UP | NO_LEFT | NO_DOWN | NO_RIGHT
+
+
+def bits_to_letter(bits: uint8) -> byte:
+    # either UP or NO_UP must be set, likewise for other directions
+    assert (bits & 0xf) | (bits >> 4) == 0xf
+
+    # TODO(Jou): can't really use a match statement because '|' has special meaning in it...
+    if bits == NO_UP | LEFT | NO_DOWN | RIGHT:
+        return '-'
+    elif bits == UP | NO_LEFT | DOWN | NO_RIGHT:
+        return '|'
+    elif bits == NO_UP | LEFT | NO_DOWN | RIGHT:
+        return '-'
+    elif bits == UP | LEFT | NO_DOWN | NO_RIGHT:
+        return 'J'
+    elif bits == UP | NO_LEFT | NO_DOWN | RIGHT:
+        return 'L'
+    elif bits == NO_UP | LEFT | DOWN | NO_RIGHT:
+        return '7'
+    elif bits == NO_UP | NO_LEFT | DOWN | RIGHT:
+        return 'F'
+    elif bits == NO_UP | NO_DOWN | NO_LEFT | NO_RIGHT:
+        return '#'
+    else:
+        return '.'
+
+
+def print_grid(grid: uint8[SIZE]*, width: int, height: int) -> None:
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            putchar(bits_to_letter(grid[y][x]))
+        putchar('\n')
+
+
+@public  # silence unused function warning
+def print_grid_big(grid: uint8[SIZE]*, width: int, height: int) -> None:
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            # We must have e.g. UP or NO_UP. If neither is set, that is a contradiction
+            assert (grid[y][x] & 0xf) | (grid[y][x] >> 4) == 0xf
+
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            if grid[y][x] & UP != 0 and grid[y][x] & NO_UP == 0:
+                # surely up
+                printf("  |  ")
+            elif grid[y][x] & UP == 0 and grid[y][x] & NO_UP != 0:
+                # surely not up
+                printf("     ")
+            else:
+                # maybe up
+                printf("  |? ")
+        printf("\n")
+
+        for x = 0; x < width; x++:
+            if grid[y][x] & LEFT != 0 and grid[y][x] & NO_LEFT == 0:
+                # surely left
+                printf("--")
+            elif grid[y][x] & LEFT == 0 and grid[y][x] & NO_LEFT != 0:
+                # surely not left
+                printf("  ")
+            else:
+                # maybe left
+                printf("-?")
+            printf("O")
+            if grid[y][x] & RIGHT != 0 and grid[y][x] & NO_RIGHT == 0:
+                printf("--")
+            elif grid[y][x] & RIGHT == 0 and grid[y][x] & NO_RIGHT != 0:
+                printf("  ")
+            else:
+                printf("?-")
+        printf("\n")
+
+        for x = 0; x < width; x++:
+            if grid[y][x] & DOWN != 0 and grid[y][x] & NO_DOWN == 0:
+                printf("  |  ")
+            elif grid[y][x] & DOWN == 0 and grid[y][x] & NO_DOWN != 0:
+                printf("     ")
+            else:
+                # maybe up
+                printf("  |? ")
+        printf("\n")
+
+    printf("\n")
+
+
+# TODO(Jou): takes forever to compile if accidentally take grid by value
+def rotate90(grid: uint8[SIZE]*, width: int*, height: int*) -> None:
+    grid2: uint8[SIZE][SIZE]
+    memset(grid2, 0, sizeof(grid2))  # 0xaa should point out bugs
+
+    assert *width > 0
+    assert *height > 0
+    assert *width < SIZE
+    assert *height < SIZE
+
+    for y = 0; y < *height; y++:
+        for x = 0; x < *width; x++:
+            val = grid[y][x]
+            # Rotate left in groups of 4 bits
+            val = ((val & 0x77) << 1) | ((val & 0x88) >> 3)
+            grid2[*height - 1 - x][y] = val
+
+    memcpy(grid, grid2, sizeof(grid2))
+    memswap(width, height, sizeof(*width))
+
+
+def swapbits(value: uint8*, a: uint8, b: uint8) -> None:
+    assert a != b
+    # Must have just 1 bit set in each
+    assert a & (a-1) == 0
+    assert b & (b-1) == 0
+
+    had_a = (*value & a != 0)
+    had_b = (*value & b != 0)
+    *value &= ~(a | b)
+    if had_a:
+        *value |= b
+    if had_b:
+        *value |= a
+
+def hflip(grid: uint8[SIZE]*, width: int, height: int) -> None:
+    a = &grid[0]
+    b = &grid[height - 1]
+    while a < b:
+        memswap(a++, b--, sizeof(grid[0]))
+
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            swapbits(&grid[y][x], UP, DOWN)
+            swapbits(&grid[y][x], NO_UP, NO_DOWN)
+
+
+def popcount8(n: uint8) -> int:
+    # This is based on https://stackoverflow.com/a/51388846
+    n = (n & 0x55) + ((n >> 1) & 0x55)
+    n = (n & 0x33) + ((n >> 2) & 0x33)
+    return (n & 0xf) + (n >> 4)
+
+
+def main() -> int:
+    grid: uint8[SIZE][SIZE]
+    memset(grid, 0, sizeof(grid))  # should point out bugs
+
+    width = -1
+    height = 0
+
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+
+        assert width == -1 or width == strlen(line)
+        width = strlen(line) as int
+        assert width <= array_count(grid[0])
+
+        assert height < array_count(grid)
+        y = height++
+
+        for x = 0; x < width; x++:
+            match line[x]:
+                case '|':
+                    grid[y][x] = UP | NO_LEFT | DOWN | NO_RIGHT
+                case '-':
+                    grid[y][x] = NO_UP | LEFT | NO_DOWN | RIGHT
+                case 'J':
+                    grid[y][x] = UP | LEFT | NO_DOWN | NO_RIGHT
+                case 'L':
+                    grid[y][x] = UP | NO_LEFT | NO_DOWN | RIGHT
+                case '7':
+                    grid[y][x] = NO_UP | DOWN | LEFT | NO_RIGHT
+                case 'F':
+                    grid[y][x] = NO_UP | DOWN | NO_LEFT | RIGHT
+                case '#':
+                    grid[y][x] = NO_UP | NO_DOWN | NO_LEFT | NO_RIGHT
+                case '.':
+                    grid[y][x] = 0xff  # all are possible
+                case _:
+                    assert False
+
+    assert width > 0
+    assert height > 0
+
+    # Pad the sides with '#' characters
+    assert width + 2 <= array_count(grid[0])
+    assert height + 2 <= array_count(grid)
+    for y = 0; y < height; y++:
+        memmove(&grid[y][1], &grid[y][0], width)
+        grid[y][0] = BLOCKER
+        grid[y][width+1] = BLOCKER
+    memmove(grid[1], grid[0], sizeof(grid[0]) * height)
+    memset(grid[0], BLOCKER, sizeof(grid[0]))
+    memset(grid[height+1], BLOCKER, sizeof(grid[0]))
+    width += 2
+    height += 2
+
+    #print_grid(grid, width, height)
+
+    count = 10
+    while count --> 0:
+        count2 = 2
+        while count2 --> 0:
+            for rotate_count = 0; rotate_count < 4; rotate_count++:
+                rotate90(grid, &width, &height)
+
+                for y = 0; y < height; y++:
+                    for x = 0; x+1 < width; x++:
+                        # If right neighbor can't go left, then this square can't go right
+                        if grid[y][x+1] & LEFT == 0:
+                            grid[y][x] &= ~RIGHT
+                        # If right neighbor surely goes left, then this surely goes right
+                        if grid[y][x+1] & NO_LEFT == 0:
+                            grid[y][x] &= ~NO_RIGHT
+
+                for y = 0; y < height; y++:
+                    for x = 0; x < width; x++:
+                        p = &grid[y][x]
+                        # If we know only two places where it might go, then that's it
+                        if popcount8(*p & 0xf) == 2:
+                            *p &= 0xf
+                            *p |= (~*p) << 4  # set "no" flags for other sides
+                        # If we know two places where it surely goes, then other places are impossible
+                        if popcount8(*p & ~(*p >> 4) & 0xf) == 2:
+                            *p &= ~(*p >> 4) & 0xf
+                            *p |= (~*p) << 4  # set "no" flags for other sides
+
+            hflip(grid, width, height)
+
+    #print_grid_big(grid, width, height)
+
+    # Undo the padding we did
+    assert width > 2
+    assert height > 2
+    width -= 2
+    height -= 2
+    memmove(&grid[0], &grid[1], sizeof(grid[0]) * height)
+    for y = 0; y < height; y++:
+        memmove(&grid[y][0], &grid[y][1], width)
+
+    # Output: F7F-.....7
+    # Output: |||F..|L..
+    # Output: ..||FJL-..
+    # Output: ...LJF-..J
+    # Output: L..7#L..-7
+    # Output: F..JF-.F7|
+    # Output: |F7#L..|||
+    # Output: |||F...JLJ
+    # Output: ||||..---7
+    # Output: LJLJL----J
+    print_grid(grid, width, height)
+
+    result: int64 = 0
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            match bits_to_letter(grid[y][x]):
+                case '|':
+                    base_print_time = 2
+                case '-':
+                    base_print_time = 3
+                case 'F':
+                    base_print_time = 5
+                case '7':
+                    base_print_time = 7
+                case 'L':
+                    base_print_time = 11
+                case 'J':
+                    base_print_time = 13
+                case '#' | '.':
+                    continue
+                case _:
+                    putchar(bits_to_letter(grid[y][x]))
+                    assert False
+            position_factor = 1 + y + 1000*x
+            result += (base_print_time as int64) * (position_factor as int64)
+
+    printf("%lld\n", result)  # Output: 1853455
+    return 0

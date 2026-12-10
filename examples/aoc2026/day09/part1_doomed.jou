@@ -1,0 +1,190 @@
+import "stdlib/io.jou"
+import "stdlib/intnative.jou"
+import "stdlib/assert.jou"
+import "stdlib/mem.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput.txt")
+
+const SIZE: int = 150
+
+
+#class RectSlice:
+#    start: byte*
+#    width: int
+#    height: int
+#    stride: int  # number of bytes to skip between rows
+#
+#    def equals(self, other: RectSlice*) -> bool:
+#        if self.width != other.width or self.height != other.height:
+#            return False
+#        for y = 0; y < self.height; y++:
+#            if memcmp(&self.start[y*self.stride], &other.start[other.stride], self.width) != 0:
+#                return False
+#        return True
+#
+#    def at(self, x: int, y: int) -> byte:
+#        assert 0 <= x and x < self.width
+#        assert 0 <= y and y < self.height
+#        return self.start[y*self.stride + x]
+#
+#def rect_slice_from_string(s: byte*) -> None:
+#    result = RectSlice{start = s, width = strcspn(s, "\n") as int}
+#    result.height = ((strlen(s) as int) + 1) // result.width
+#    result.stride = result.width
+#
+#    for y = 0; y < result.height; y++:
+#        for x = 0; x < result.width; x++:
+#            assert result.at(x, y) != '\0'
+#            assert result.at(x, y) != '\n'
+#
+#        if y < result.height - 1:
+#            # not last line, ends with newline
+#            assert result.start[y*result.stride + result.width] == '\n'
+#        else:
+#            # last line ends at end of string, no newline, it's like "foo\nbar\nbaz"
+#            assert result.start[y*result.stride + result.width] == '\0'
+#
+#    return result
+
+
+def replace(grid: byte[SIZE]*, old: byte*, new: byte*) -> None:
+    assert strlen(old) == strlen(new)
+    for i = 0; old[i] != '\0'; i++:
+        # same shape
+        assert (old[i] == '\n') == (new[i] == '\n')
+        # ? means a placeholder, byte will not be changed regardless of what it is
+        assert (old[i] == '?') == (new[i] == '?')
+
+    for y = 0; y < SIZE; y++:
+        for x = 0; x < SIZE; x++:
+            # Check if it has old pattern.
+            found = True
+            dx = 0
+            dy = 0
+            for p = old; *p != '\0'; p++:
+                if *p == '\n':
+                    dx = 0
+                    dy++
+                else:
+                    if x + dx >= SIZE or y + dy >= SIZE or (*p != '?' and grid[y + dy][x + dx] != *p):
+                        found = False
+                        break
+                    dx++
+
+            if found:
+                printf("mapping: %s --> %s\n", old, new)
+                # Replace with new pattern
+                dx = 0
+                dy = 0
+                for p = new; *p != '\0'; p++:
+                    if *p == '\n':
+                        dx = 0
+                        dy++
+                    else:
+                        if *p != '?':
+                            grid[y + dy][x + dx] = *p
+                        dx++
+
+
+# TODO(Jou): takes forever to compile if accidentally take grid by value
+def rotate90(grid: byte[SIZE]*, width: int*, height: int*) -> None:
+    grid2: byte[SIZE][SIZE]
+    memset(grid2, 0, sizeof(grid2))
+
+    assert *width > 0
+    assert *height > 0
+    assert *width < SIZE
+    assert *height < SIZE
+
+    for y = 0; y < *height; y++:
+        for x = 0; x < *width; x++:
+            map1 = ".#-|FLJ7"
+            map2 = ".#|-LJ7F"
+            p = strchr(map1, grid[y][x])
+            assert p != NULL
+            grid2[*height - 1 - x][y] = map2[(p as intnative) - (map1 as intnative)]
+
+    memcpy(grid, grid2, sizeof(grid2))
+    memswap(width, height, sizeof(*width))
+
+
+def hflip(grid: byte[SIZE]*, height: int) -> None:
+    a = &grid[0]
+    b = &grid[height - 1]
+    while a < b:
+        memswap(a++, b--, sizeof(grid[0]))
+
+    for y = 0; y < height; y++:
+        for x = 0; grid[y][x] != '\0'; x++:
+            assert x < SIZE
+            map1 = ".#-|FLJ7"
+            map2 = ".#-|LF7J"
+            p = strchr(map1, grid[y][x])
+            assert p != NULL
+            grid[y][x] = map2[(p as intnative) - (map1 as intnative)]
+
+
+def main() -> int:
+    grid: byte[SIZE][SIZE]  # actual input is 140x140
+    memset(grid, 0, sizeof(grid))
+
+    width = -1
+    height = 0
+
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+
+        assert width == -1 or width == strlen(line)
+        assert height < SIZE
+        width = strlen(line) as int
+        strcpy(grid[height++], line)
+
+    assert width > 0
+    assert height > 0
+
+    # Pad with a trace that goes all around the thing
+    assert width + 2 < SIZE
+    assert height + 2 <= SIZE
+    for y = height-1; y >= 0; y--:
+        s: byte[SIZE]
+        strcpy(s, grid[y])
+        sprintf(grid[y+1], "|%s|", s)
+    width += 2
+    height += 2
+    memset(grid[0], '-', sizeof(grid[0]))
+    grid[0][0] = 'F'
+    grid[0][width-1] = '7'
+    grid[0][width] = '\0'
+    memset(grid[height-1], '-', sizeof(grid[0]))
+    grid[height-1][0] = 'L'
+    grid[height-1][width-1] = 'J'
+    grid[height-1][width] = '\0'
+
+    for y = 0; y < height; y++:
+        puts(grid[y])
+
+    count = 10
+    while count --> 0:
+        count2 = 2
+        while count2 --> 0:
+            for rotate_count = 0; rotate_count < 4; rotate_count++:
+                rotate90(grid, &width, &height)
+                replace(grid, "|.F", "||F")
+                replace(grid, "|.|", "|||")
+                replace(grid, "L.F\n?#?", "LJF\n?#?")
+                replace(grid, "L.L\n?#?", "LJL\n?#?")
+                replace(grid, "L.F\n?-?", "LJF\n?-?")
+                replace(grid, "L.L\n?-?", "LJL\n?-?")
+                replace(grid, "L.F\n?7?", "LJF\n?7?")
+                replace(grid, "L.L\n?7?", "LJL\n?7?")
+                replace(grid, "L.F\n?F?", "LJF\n?F?")
+                replace(grid, "L.L\n?F?", "LJL\n?F?")
+            hflip(grid, height)
+
+    for y = 0; y < height; y++:
+        puts(grid[y])
+
+    return 0
