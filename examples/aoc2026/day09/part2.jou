@@ -8,8 +8,8 @@ import "stdlib/mem.jou"
 import "stdlib/str.jou"
 import "../utils.jou"
 
-#global input = embed_text_file("sampleinput.txt")
-global input = embed_text_file("input.txt")
+global input = embed_text_file("sampleinput.txt")
+#global input = embed_text_file("input.txt")
 
 const SIZE: int = 150    # actual input is 140x140
 
@@ -77,11 +77,11 @@ def print_grid(grid: uint8[SIZE]*, width: int, height: int, visited: bool[SIZE]*
     for y = 0; y < height and y < 100; y++:
         for x = 0; x < width; x++:
             if the_highlight != NULL and x == the_highlight[0] and y == the_highlight[1]:
-                printf("\x1b[43m%c\x1b[0m", unparse(grid[y][x]))
+                printf("\x1b[43m%c\x1b[0m", grid[y][x])
             elif visited != NULL and visited[y][x]:
-                printf("\x1b[44m%c\x1b[0m", unparse(grid[y][x]))
+                printf("\x1b[44m%c\x1b[0m", grid[y][x])
             else:
-                putchar(unparse(grid[y][x]))
+                putchar(grid[y][x])
         putchar('\n')
 
 
@@ -138,6 +138,77 @@ def popcount8(n: uint8) -> int:
     n = (n & 0x33) + ((n >> 2) & 0x33)
     return (n & 0xf) + (n >> 4)
 
+
+def allows_outdir(c: byte, dx: int, dy: int) -> bool:
+    match c:
+        case 'F':
+            return (dx == 1 and dy == 0) or (dx == 0 and dy == 1)
+        case '7':
+            return (dx == -1 and dy == 0) or (dx == 0 and dy == 1)
+        case 'L':
+            return (dx == 1 and dy == 0) or (dx == 0 and dy == -1)
+        case 'J':
+            return (dx == -1 and dy == 0) or (dx == 0 and dy == -1)
+        case '|':
+            return dx == 0
+        case '-':
+            return dy == 0
+        case '#':
+            return False
+        case _:
+            printf("todo %c\n", c)
+            assert False
+
+
+def turn_around(c: byte, dx: int*, dy: int*) -> None:
+    # Currently dx and dy are the direction where we entered, pointing inwards.
+    # Usually we work with directions that point outwards.
+    *dx *= -1
+    *dy *= -1
+    assert allows_outdir(c, *dx, *dy)
+
+    match c:
+        case 'F' | 'J':
+            memswap(dx, dy, sizeof(*dx))
+        case '7':
+            *dx *= -1
+            memswap(dx, dy, sizeof(*dx))
+            *dx *= -1
+        case 'L':
+            *dy *= -1
+            memswap(dx, dy, sizeof(*dx))
+            *dy *= -1
+        case '|' | '-':
+            # Cancel out the flipping around we already did
+            *dx *= -1
+            *dy *= -1
+        case _:
+            printf("todo %c\n", c)
+            assert False
+
+
+def follow_path(grid: byte[SIZE]*, full_cycle_len: int, visited: bool[SIZE]*, dots: bool[SIZE]*, dots_along_path: List[int[2]]*, x: int, y: int) -> bool:
+    dx = 1
+    dy = 0
+    dots_along_path.append([x, y])
+    visited[y][x] = True
+
+    while full_cycle_len --> 0:
+        assert allows_outdir(grid[y][x], dx, dy)
+
+        # Add this before we go there, so if there is a problem, it can be changed
+        if dots[y + dy][x + dx]:
+            dots_along_path.append([x + dx, y + dy])
+
+        if visited[y + dy][x + dx] or not allows_outdir(grid[y+dy][x+dx], -dx, -dy):
+            return False  # problem!
+
+        x += dx
+        y += dy
+        visited[y][x] = True
+        turn_around(grid[y][x], &dx, &dy)
+
+    return True
 
 
 declare usleep(usec: uint32) -> int
@@ -207,122 +278,55 @@ def main() -> int:
                     *p &= ~(*p >> 4) & 0xf
                     *p |= (~*p) << 4  # set "no" flags for other sides
 
-    #orig_grid = grid    # TODO(Jou): why this compile very slow?
-    orig_grid: uint8[SIZE][SIZE]
-    assert sizeof(orig_grid) == sizeof(grid)
-    memcpy(orig_grid, grid, sizeof(grid))
-
-    print_grid(grid, width, height, NULL)
-
-    visited: bool[SIZE][SIZE]
-    memset(visited, 0, sizeof(visited))
-    visited[y][x] = True
-    visited_list = List[int[2]]{}
-
-    # F in top left corner
-    assert grid[1][1] == RIGHT | DOWN | NO_UP | NO_LEFT
-    visited_list.append([1, 1])
-
-    while True:
-        dirs = [UP, LEFT, DOWN, RIGHT]
-
-        # shuffle it
-        memswap(&dirs[3], &dirs[rand() % 4], sizeof(dirs[0]))
-        memswap(&dirs[2], &dirs[rand() % 3], sizeof(dirs[0]))
-        memswap(&dirs[1], &dirs[rand() % 2], sizeof(dirs[0]))
-
-        x = visited_list.end()[-1][0]
-        y = visited_list.end()[-1][1]
-        moved = False
-
-        for dir = &dirs[0]; dir < &dirs[4]; dir++:
-            dx = (((*dir & RIGHT) // RIGHT) as int) - (((*dir & LEFT) // LEFT) as int)
-            dy = (((*dir & DOWN) // DOWN) as int) - (((*dir & UP) // UP) as int)
-            #printf("dx=%d dy=%d\n", dx, dy)
-            if x+dx == visited_list.end()[-1][0] and y+dy == visited_list.end()[-1][1]:
-                #printf("  refusing to go back to where we came from\n")
-                continue
-
-            opposite_dir = (*dir >> 2) | ((*dir << 2) & 0xf)
-            if grid[y+dy][x+dx] & opposite_dir == 0:
-                #printf("  doesn't allow entering from that direction\n")
-                continue
-
-            if visited[y+dy][x+dx]:
-                #printf("  visited\n")
-                continue
-
-            x += dx
-            y += dy
-            visited[y][x] = True
-            visited_list.append([x, y])
-
-            the_highlight = visited_list.end()[-1]
-            print_grid(grid, width, height, visited)
-            the_highlight = NULL
-
-            moved = True
-
-            usleep(10000)
-            break
-
-        if not moved:
-            # backtrack random amount... this is dumb
-            n = (visited_list.len - 1) // (1 + (rand() % visited_list.len))
-            assert n < visited_list.len
-            while n --> 0:
-                unvisit = visited_list.pop()
-                assert visited[unvisit[1]][unvisit[0]]
-                visited[unvisit[1]][unvisit[0]] = False
-                grid[unvisit[1]][unvisit[0]] = orig_grid[unvisit[1]][unvisit[0]]
-            assert visited_list.len >= 1
-
-    return 0
-
-    # Undo the padding we did
-    assert width > 2
-    assert height > 2
-    width -= 2
-    height -= 2
-    memmove(&grid[0], &grid[1], sizeof(grid[0]) * height)
-    for y = 0; y < height; y++:
-        memmove(&grid[y][0], &grid[y][1], width)
-
-    # Output: F7F-7F7F-7
-    # Output: |||FJ||L7|
-    # Output: ||||FJL-J|
-    # Output: |LJLJF---J
-    # Output: L--7#L---7
-    # Output: F--JF-7F7|
-    # Output: |F7#L7||||
-    # Output: |||F7|LJLJ
-    # Output: |||||L---7
-    # Output: LJLJL----J
-    print_grid(grid, width, height, NULL)
-
-    result: int64 = 0
+    # Just map everything back to letters
+    assert width < array_count(grid[0])
     for y = 0; y < height; y++:
         for x = 0; x < width; x++:
-            match unparse(grid[y][x]):
-                case '|':
-                    base_print_time = 2
-                case '-':
-                    base_print_time = 3
-                case 'F':
-                    base_print_time = 5
-                case '7':
-                    base_print_time = 7
-                case 'L':
-                    base_print_time = 11
-                case 'J':
-                    base_print_time = 13
-                case '#' | '.':
-                    continue
-                case _:
-                    putchar(unparse(grid[y][x]))
-                    assert False
-            position_factor = 1 + y + 1000*x
-            result += (base_print_time as int64) * (position_factor as int64)
+            grid[y][x] = unparse(grid[y][x])
+        grid[y][width] = '\0'  # for debugging
 
-    printf("%lld\n", result)  # Output: 2663193
+    # Put some random shit to all the dot places, remember where the dots were
+    dots: bool[SIZE][SIZE]
+    memset(dots, 0, sizeof(dots))
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            if grid[y][x] == '.':
+                dots[y][x] = True
+                grid[y][x] = 'L'
+
+    # Find length of the cycle we want
+    full_cycle_len = 0
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            if grid[y][x] != '#':
+                full_cycle_len++
+    printf("Trying to get cycle length %d\n", full_cycle_len)  # Output: Trying to get cycle length 98
+
+    dots_along_path = List[int[2]]{}
+
+    while True:
+        visited: bool[SIZE][SIZE]
+        memset(visited, 0, sizeof(visited))
+
+        assert grid[1][1] == 'F'  # just beyond the '#' padding
+        follow_path(grid, full_cycle_len, visited, dots, &dots_along_path, 1, 1)
+
+        print_grid(grid, width, height, visited)
+
+        if dots_along_path.len == full_cycle_len:
+            break
+
+        # Change something randomly to hopefully not get stuck again
+        changed = False
+        while dots_along_path.len > 0:
+            xy = dots_along_path.pop()
+            x = xy[0]
+            y = xy[1]
+            if (not changed) and dots[y][x] and rand() < 0.2*RAND_MAX:
+                grid[y][x] = "-|F7LJ"[rand() % 6]
+                changed = True
+                print_grid(grid, width, height, visited)
+                #getchar()
+                usleep(10000)
+
     return 0
