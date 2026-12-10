@@ -1,0 +1,414 @@
+import "stdlib/io.jou"
+import "stdlib/assert.jou"
+import "stdlib/mem.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput.txt")
+#global input = embed_text_file("input.txt")
+
+const SIZE: int = 150    # actual input is 140x140
+
+# bitflags describing where we could possibly go
+# Note that rotate90() relies on the order.
+const UP: uint8 = 0x01  # this flag means: it is possible that we go up
+const LEFT: uint8 = 0x02
+const DOWN: uint8 = 0x04
+const RIGHT: uint8 = 0x08
+const NO_UP: uint8 = 0x10  # this flag means: it is possible that we don't go up
+const NO_LEFT: uint8 = 0x20
+const NO_DOWN: uint8 = 0x40
+const NO_RIGHT: uint8 = 0x80
+
+
+def unparse(bits: uint8) -> byte:
+    # either UP or NO_UP must be set, likewise for other directions
+    assert (bits & 0xf) | (bits >> 4) == 0xf
+
+    # TODO(Jou): can't really use a match statement because '|' has special meaning in it...
+    if bits == NO_UP | LEFT | NO_DOWN | RIGHT:
+        return '-'
+    elif bits == UP | NO_LEFT | DOWN | NO_RIGHT:
+        return '|'
+    elif bits == NO_UP | LEFT | NO_DOWN | RIGHT:
+        return '-'
+    elif bits == UP | LEFT | NO_DOWN | NO_RIGHT:
+        return 'J'
+    elif bits == UP | NO_LEFT | NO_DOWN | RIGHT:
+        return 'L'
+    elif bits == NO_UP | LEFT | DOWN | NO_RIGHT:
+        return '7'
+    elif bits == NO_UP | NO_LEFT | DOWN | RIGHT:
+        return 'F'
+    elif bits == NO_UP | NO_DOWN | NO_LEFT | NO_RIGHT:
+        return '#'
+    else:
+        return '.'
+
+def parse(letter: byte) -> uint8:
+    match letter:
+        case '|':
+            return UP | NO_LEFT | DOWN | NO_RIGHT
+        case '-':
+            return NO_UP | LEFT | NO_DOWN | RIGHT
+        case 'J':
+            return UP | LEFT | NO_DOWN | NO_RIGHT
+        case 'L':
+            return UP | NO_LEFT | NO_DOWN | RIGHT
+        case '7':
+            return NO_UP | DOWN | LEFT | NO_RIGHT
+        case 'F':
+            return NO_UP | DOWN | NO_LEFT | RIGHT
+        case '#':
+            return NO_UP | NO_DOWN | NO_LEFT | NO_RIGHT
+        case '.':
+            return 0xff  # all are possible
+        case _:
+            assert False
+
+
+def print_grid(grid: uint8[SIZE]*, width: int, height: int) -> None:
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            putchar(unparse(grid[y][x]))
+        putchar('\n')
+
+
+# TODO(Jou): takes forever to compile if accidentally take grid by value
+def rotate90(grid: uint8[SIZE]*, width: int*, height: int*) -> None:
+    grid2: uint8[SIZE][SIZE]
+    memset(grid2, 0, sizeof(grid2))  # 0xaa should point out bugs
+
+    assert *width > 0
+    assert *height > 0
+    assert *width < SIZE
+    assert *height < SIZE
+
+    for y = 0; y < *height; y++:
+        for x = 0; x < *width; x++:
+            val = grid[y][x]
+            # Rotate left in groups of 4 bits
+            val = ((val & 0x77) << 1) | ((val & 0x88) >> 3)
+            grid2[*height - 1 - x][y] = val
+
+    memcpy(grid, grid2, sizeof(grid2))
+    memswap(width, height, sizeof(*width))
+
+
+def swapbits(value: uint8*, a: uint8, b: uint8) -> None:
+    assert a != b
+    # Must have just 1 bit set in each
+    assert a & (a-1) == 0
+    assert b & (b-1) == 0
+
+    had_a = (*value & a != 0)
+    had_b = (*value & b != 0)
+    *value &= ~(a | b)
+    if had_a:
+        *value |= b
+    if had_b:
+        *value |= a
+
+def hflip(grid: uint8[SIZE]*, width: int, height: int) -> None:
+    a = &grid[0]
+    b = &grid[height - 1]
+    while a < b:
+        memswap(a++, b--, sizeof(grid[0]))
+
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            swapbits(&grid[y][x], UP, DOWN)
+            swapbits(&grid[y][x], NO_UP, NO_DOWN)
+
+
+def popcount8(n: uint8) -> int:
+    # This is based on https://stackoverflow.com/a/51388846
+    n = (n & 0x55) + ((n >> 1) & 0x55)
+    n = (n & 0x33) + ((n >> 2) & 0x33)
+    return (n & 0xf) + (n >> 4)
+
+
+def change_dir(dir: uint8*, grid_value: uint8) -> bool:
+    match unparse(grid_value):
+        # I tried to do this cleverly but couldn't
+        case 'L':
+            if *dir == LEFT:
+                *dir = UP
+            elif *dir == DOWN:
+                *dir = RIGHT
+            else:
+                return False
+        case 'J':
+            if *dir == RIGHT:
+                *dir = UP
+            elif *dir == DOWN:
+                *dir = LEFT
+            else:
+                return False
+        case '7':
+            if *dir == RIGHT:
+                *dir = DOWN
+            elif *dir == UP:
+                *dir = LEFT
+            else:
+                return False
+        case 'F':
+            if *dir == LEFT:
+                *dir = DOWN
+            elif *dir == UP:
+                *dir = RIGHT
+            else:
+                return False
+        case '|':
+            if *dir != UP and *dir != DOWN:
+                return False
+        case '-':
+            if *dir != LEFT and *dir != RIGHT:
+                return False
+        case '#' | '.':
+            return False
+        case _:
+            printf("not impl: %c\n", unparse(grid_value))
+            assert False
+    return True
+
+
+global DEBUG = False
+
+def looks_like_big_cycle(grid: uint8[SIZE]*, width: int, height: int, start_x: int, start_y: int, full_cycle_len: int) -> bool:
+    # Check that we have '#' on the edges
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            if x == 0 or x == width-1 or y == 0 or y == height-1:
+                assert grid[y][x] == parse('#')
+
+    # Two of UP,DOWN,LEFT,RIGHT should be set
+    assert popcount8(grid[start_y][start_x] & 0xf) == 2
+
+    for start_dir: uint8 = 1; start_dir <= 0xf; start_dir <<= 1:
+        if grid[start_y][start_x] & start_dir == 0:
+            continue
+
+        x = start_x
+        y = start_y
+        dir = start_dir
+        for nsteps = 1; nsteps <= full_cycle_len; nsteps++:
+            if grid[y][x] & dir == 0:
+                #printf("  cycle error: start dir %d, at (%d,%d), can't move to dir %d after %d steps\n", start_dir, x, y, dir, nsteps-1)
+                # can't move into that direction here
+                return False
+
+            match dir:
+                case UP:
+                    y--
+                case DOWN:
+                    y++
+                case LEFT:
+                    x--
+                case RIGHT:
+                    x++
+                case _:
+                    return False
+
+            if x == start_x and y == start_y and nsteps < full_cycle_len:
+#                if DEBUG:
+#                    printf("  nope: back to start %d,%d after %d steps (start_dir = %d)\n", x, y, nsteps, start_dir)
+                return False
+
+            if unparse(grid[y][x]) == '.':
+                # incomplete path, lgtm so far
+                break
+
+            #printf("  changing dir from %d... %c\n", dir, unparse(grid[y][x]))
+            if not change_dir(&dir, grid[y][x]):
+                return False
+            #printf("  changed to dir %d\n", dir)
+
+    # Looks good (although possibly incomplete) in both directions
+    return True
+
+
+def main() -> int:
+    grid: uint8[SIZE][SIZE]
+    memset(grid, 0, sizeof(grid))  # should point out bugs
+
+    width = -1
+    height = 0
+
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+
+        assert width == -1 or width == strlen(line)
+        width = strlen(line) as int
+        assert width <= array_count(grid[0])
+
+        assert height < array_count(grid)
+        y = height++
+
+        for x = 0; x < width; x++:
+            grid[y][x] = parse(line[x])
+
+    assert width > 0
+    assert height > 0
+
+    # Pad the sides with '#' characters
+    assert width + 2 <= array_count(grid[0])
+    assert height + 2 <= array_count(grid)
+    for y = 0; y < height; y++:
+        memmove(&grid[y][1], &grid[y][0], width)
+        grid[y][0] = parse('#')
+        grid[y][width+1] = parse('#')
+    memmove(grid[1], grid[0], sizeof(grid[0]) * height)
+    memset(grid[0], parse('#'), sizeof(grid[0]))
+    memset(grid[height+1], parse('#'), sizeof(grid[0]))
+    width += 2
+    height += 2
+
+    #print_grid(grid, width, height)
+
+    for i = 0; i < 400; i++:
+        rotate90(grid, &width, &height)
+        if i % 4 == 0:
+            hflip(grid, width, height)
+
+        for y = 0; y < height; y++:
+            for x = 0; x+1 < width; x++:
+                # If right neighbor can't go left, then this square can't go right
+                if grid[y][x+1] & LEFT == 0:
+                    grid[y][x] &= ~RIGHT
+                # If right neighbor surely goes left, then this surely goes right
+                if grid[y][x+1] & NO_LEFT == 0:
+                    grid[y][x] &= ~NO_RIGHT
+
+        for y = 0; y < height; y++:
+            for x = 0; x < width; x++:
+                p = &grid[y][x]
+                # If we know only two places where it might go, then that's it
+                if popcount8(*p & 0xf) == 2:
+                    *p &= 0xf
+                    *p |= (~*p) << 4  # set "no" flags for other sides
+                # If we know two places where it surely goes, then other places are impossible
+                if popcount8(*p & ~(*p >> 4) & 0xf) == 2:
+                    *p &= ~(*p >> 4) & 0xf
+                    *p |= (~*p) << 4  # set "no" flags for other sides
+
+    # Find all the remaining dot places and set them to 0xff (i.e. could be anything)
+    # This makes it easier to identify dots later.
+    dots: int[2][2000]
+    ndots = 0
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            if unparse(grid[y][x]) == '.':
+                assert ndots < array_count(dots)
+                dots[ndots++] = [x, y]
+
+    # Set dots to 0xff (i.e. could be anything)
+    # This makes it easier to identify dots later.
+    # TODO: this still needed?
+    for dot = &dots[0]; dot < &dots[ndots]; dot++:
+        x = (*dot)[0]
+        y = (*dot)[1]
+        grid[y][x] = 0xff
+
+    #print_grid(grid, width, height)
+
+    # Find length of the cycle we want
+    full_cycle_len = 0
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            if unparse(grid[y][x]) != '#':
+                full_cycle_len++
+
+    # Output: Trying to fill in 32 dots to get cycle of length 98
+    printf("Trying to fill in %d dots to get cycle of length %d\n", ndots, full_cycle_len)
+
+    # Stuff we could replace dots with
+    dot_cycle: uint8[7] = [parse('|'), parse('-'), parse('J'), parse('L'), parse('7'), parse('F'), parse('.')]
+
+    # Depth first search, but without recursion because my input has 1893 dots
+    dot = &dots[0]
+    while dot < &dots[ndots]:
+        x = (*dot)[0]
+        y = (*dot)[1]
+
+        # Try the next alternative for current dot place
+        found = False
+        for i = 0; i < array_count(dot_cycle); i++:
+            if grid[y][x] == dot_cycle[i]:
+                grid[y][x] = dot_cycle[(i+1) % array_count(dot_cycle)]
+                if DEBUG:
+                    printf("put %c to (%d,%d)\n", unparse(grid[y][x]), x, y)
+                found = True
+                break
+        assert found
+        if DEBUG:
+            print_grid(grid, width, height)
+
+        if grid[y][x] == 0xff:
+            # Nothing works for current cell, backtrack out of it
+            dot--
+            assert dot >= &dots[0]  # If this fails, no full cycle was found
+            if DEBUG:
+                printf("  backtrack out\n")
+        elif looks_like_big_cycle(grid, width, height, x, y, full_cycle_len):
+            # LGTM
+            dot++
+            if DEBUG:
+                printf("  lgtm\n")
+        else:
+            if DEBUG:
+                printf("  cycle error\n")
+        if DEBUG:
+            getchar()
+
+    if DEBUG:
+        print_grid(grid, width, height)
+
+    # Undo the padding we did
+    assert width > 2
+    assert height > 2
+    width -= 2
+    height -= 2
+    memmove(&grid[0], &grid[1], sizeof(grid[0]) * height)
+    for y = 0; y < height; y++:
+        memmove(&grid[y][0], &grid[y][1], width)
+
+    # Output: F7F-7F7F-7
+    # Output: |||FJ||L7|
+    # Output: ||||FJL-J|
+    # Output: |LJLJF---J
+    # Output: L--7#L---7
+    # Output: F--JF-7F7|
+    # Output: |F7#L7||||
+    # Output: |||F7|LJLJ
+    # Output: |||||L---7
+    # Output: LJLJL----J
+    print_grid(grid, width, height)
+
+    result: int64 = 0
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            match unparse(grid[y][x]):
+                case '|':
+                    base_print_time = 2
+                case '-':
+                    base_print_time = 3
+                case 'F':
+                    base_print_time = 5
+                case '7':
+                    base_print_time = 7
+                case 'L':
+                    base_print_time = 11
+                case 'J':
+                    base_print_time = 13
+                case '#' | '.':
+                    continue
+                case _:
+                    putchar(unparse(grid[y][x]))
+                    assert False
+            position_factor = 1 + y + 1000*x
+            result += (base_print_time as int64) * (position_factor as int64)
+
+    printf("%lld\n", result)  # Output: 2663193
+    return 0
