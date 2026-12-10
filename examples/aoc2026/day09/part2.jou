@@ -1,16 +1,13 @@
 import "stdlib/io.jou"
 import "stdlib/limits.jou"
-import "stdlib/list.jou"
-import "stdlib/process.jou"
-import "stdlib/math.jou"
 import "stdlib/assert.jou"
 import "stdlib/mem.jou"
 import "stdlib/str.jou"
 import "../utils.jou"
 
 #global input = embed_text_file("sampleinput-small.txt")
-#global input = embed_text_file("sampleinput.txt")
-global input = embed_text_file("input.txt")
+global input = embed_text_file("sampleinput.txt")
+#global input = embed_text_file("input.txt")
 
 const SIZE: int = 150    # actual input is 140x140
 
@@ -24,6 +21,13 @@ const NO_UP: uint8 = 0x10  # this flag means: it is possible that we don't go up
 const NO_LEFT: uint8 = 0x20
 const NO_DOWN: uint8 = 0x40
 const NO_RIGHT: uint8 = 0x80
+
+global width: int
+global height: int
+
+# TODO(joutest): a feature for deleting ansi colors, so I could just leave them in
+# TODO(Jou): would ideally be a const, but that tends to cause unreachable code warnings
+global ANSI_COLORS: bool = False
 
 
 # Let's avoid rand(), so that we get the same random numbers on all platforms
@@ -89,12 +93,12 @@ def parse(letter: byte) -> uint8:
             assert False
 
 
-def print_grid(grid: uint8[SIZE]*, dots: bool[SIZE]*, width: int, height: int, colors: int16[SIZE]*) -> None:
+def print_grid(grid: uint8[SIZE]*, dots: bool[SIZE]*, colors: int16[SIZE]*) -> None:
     for y = 0; y < height and y < 150; y++:
         for x = 0; x < width; x++:
-            if colors != NULL and colors[y][x] > 0:
+            if colors != NULL and colors[y][x] > 0 and ANSI_COLORS:
                 printf("\x1b[%dm%c\x1b[0m", 41 + (colors[y][x] % 6), grid[y][x])
-            elif dots != NULL and dots[y][x]:
+            elif dots != NULL and dots[y][x] and ANSI_COLORS:
                 printf("\x1b[40m%c\x1b[0m", grid[y][x])
             else:
                 putchar(grid[y][x])
@@ -102,24 +106,24 @@ def print_grid(grid: uint8[SIZE]*, dots: bool[SIZE]*, width: int, height: int, c
 
 
 # TODO(Jou): takes forever to compile if accidentally take grid by value
-def rotate90(grid: uint8[SIZE]*, width: int*, height: int*) -> None:
+def rotate90(grid: uint8[SIZE]*) -> None:
     grid2: uint8[SIZE][SIZE]
     memset(grid2, 0, sizeof(grid2))  # 0xaa should point out bugs
 
-    assert *width > 0
-    assert *height > 0
-    assert *width < SIZE
-    assert *height < SIZE
+    assert width > 0
+    assert height > 0
+    assert width < SIZE
+    assert height < SIZE
 
-    for y = 0; y < *height; y++:
-        for x = 0; x < *width; x++:
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
             val = grid[y][x]
             # Rotate left in groups of 4 bits
             val = ((val & 0x77) << 1) | ((val & 0x88) >> 3)
-            grid2[*height - 1 - x][y] = val
+            grid2[height - 1 - x][y] = val
 
     memcpy(grid, grid2, sizeof(grid2))
-    memswap(width, height, sizeof(*width))
+    memswap(&width, &height, sizeof(width))
 
 
 def swapbits(value: uint8*, a: uint8, b: uint8) -> None:
@@ -136,7 +140,7 @@ def swapbits(value: uint8*, a: uint8, b: uint8) -> None:
     if had_b:
         *value |= a
 
-def hflip(grid: uint8[SIZE]*, width: int, height: int) -> None:
+def hflip(grid: uint8[SIZE]*) -> None:
     a = &grid[0]
     b = &grid[height - 1]
     while a < b:
@@ -247,26 +251,6 @@ def identify_cycles(grid: byte[SIZE]*, width: int, height: int, out: int16[SIZE]
     return max_id
 
 
-def next(c: byte) -> byte:
-    match c:
-        case '.':
-            return '-'
-        case '-':
-            return '|'
-        case '|':
-            return 'F'
-        case 'F':
-            return '7'
-        case '7':
-            return 'L'
-        case 'L':
-            return 'J'
-        case 'J':
-            return '.'
-        case _:
-            assert False
-
-
 def is_problem(grid: byte[SIZE]*, x: int, y: int) -> bool:
     return (
         # Check for horizontal problems, such as L| or |J
@@ -278,8 +262,6 @@ def is_problem(grid: byte[SIZE]*, x: int, y: int) -> bool:
         or allows_outdir(grid[y][x], 0, 1) != allows_outdir(grid[y+1][x], 0, -1)
         or allows_outdir(grid[y-1][x], 0, 1) != allows_outdir(grid[y][x], 0, -1)
     )
-
-global debug_thing: int
 
 # Returns whether any problems were detected
 def fix(grid: byte[SIZE]*, dots: bool[SIZE]*, width: int, height: int) -> bool:
@@ -297,13 +279,6 @@ def fix(grid: byte[SIZE]*, dots: bool[SIZE]*, width: int, height: int) -> bool:
                 bad_dots[y][x+1] = dots[y][x+1]
                 got_problems = True
 
-#    if debug_thing++ % 100000 == 0:
-#    if debug_thing++ % 100 == 0:
-#    if True:
-    if False:
-        print_grid(grid, dots, width, height, bad_dots)
-        usleep(10000)
-
     if got_problems:
         # Pick a problem that is in some place that we can modify
         rx = -1
@@ -317,7 +292,6 @@ def fix(grid: byte[SIZE]*, dots: bool[SIZE]*, width: int, height: int) -> bool:
                         rbest = r
                         rx = x
                         ry = y
-
         assert rx != -1
         assert ry != -1
 
@@ -331,11 +305,8 @@ def fix(grid: byte[SIZE]*, dots: bool[SIZE]*, width: int, height: int) -> bool:
     return got_problems
 
 
-declare usleep(usec: uint32) -> int
-
-def main() -> int:
-    grid: uint8[SIZE][SIZE]
-    memset(grid, 0, sizeof(grid))  # should point out bugs
+def part1_stuff(grid: uint8[SIZE]*) -> None:
+    memset(grid, 0, SIZE * SIZE)  # should point out bugs
 
     width = -1
     height = 0
@@ -348,7 +319,7 @@ def main() -> int:
         width = strlen(line) as int
         assert width <= array_count(grid[0])
 
-        assert height < array_count(grid)
+        assert height < SIZE
         y = height++
 
         for x = 0; x < width; x++:
@@ -358,8 +329,8 @@ def main() -> int:
     assert height > 0
 
     # Pad the sides with '#' characters
-    assert width + 2 <= array_count(grid[0])
-    assert height + 2 <= array_count(grid)
+    assert width + 2 <= SIZE
+    assert height + 2 <= SIZE
     for y = 0; y < height; y++:
         memmove(&grid[y][1], &grid[y][0], width)
         grid[y][0] = parse('#')
@@ -371,9 +342,9 @@ def main() -> int:
     height += 2
 
     for i = 0; i < 400; i++:
-        rotate90(grid, &width, &height)
+        rotate90(grid)
         if i % 4 == 0:
-            hflip(grid, width, height)
+            hflip(grid)
 
         for y = 0; y < height; y++:
             for x = 0; x+1 < width; x++:
@@ -396,6 +367,31 @@ def main() -> int:
                     *p &= ~(*p >> 4) & 0xf
                     *p |= (~*p) << 4  # set "no" flags for other sides
 
+
+def find_shortest_cycle(cycle_ids: int16[SIZE]*) -> int16:
+    counts: int[1000]
+    memset(counts, 0, sizeof(counts))
+
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            id = cycle_ids[y][x]
+            if id >= 1:
+                assert id < array_count(counts)
+                counts[id]++
+
+    best: int16 = -1
+    for i: int16 = 0; i < array_count(counts); i++:
+        if counts[i] != 0 and (best == -1 or counts[i] < counts[best]):
+            best = i
+
+    assert best >= 1  # cycle IDs start from 1
+    return best
+
+
+def main() -> int:
+    grid: uint8[SIZE][SIZE]
+    part1_stuff(grid)
+
     # Just map everything back to letters
     assert width < array_count(grid[0])
     for y = 0; y < height; y++:
@@ -409,7 +405,6 @@ def main() -> int:
         for x = 0; x < width; x++:
             if grid[y][x] == '.':
                 dots[y][x] = True
-    print_grid(grid, dots, width, height, NULL)
 
     # Put some random shit to all the dot places, remember where the dots were
     for y = 0; y < height; y++:
@@ -421,33 +416,76 @@ def main() -> int:
     memset(backup, 0, sizeof(backup))  # should never be used, hope catch bug
     backup_num_cycles = INT32_MAX
 
+    # Output: Fixing...
+    # Output: Identifying cycles --> 3 different cycles
+    # Output: Better than before, making backup.
+    # Output: ############
+    # Output: #F7F-7F7F-7#
+    # Output: #|||FJ||L7|#
+    # Output: #||||FJL-J|#
+    # Output: #|||LJF---J#
+    # Output: #LJL7#L---7#
+    # Output: #F--JF-7F7|#
+    # Output: #|F7#L-J|||#
+    # Output: #|||F7F-JLJ#
+    # Output: #|||||L---7#
+    # Output: #LJLJL----J#
+    # Output: ############
+    # Output: Broke shortest cycle. Fixing...
+    # Output: Identifying cycles --> 3 different cycles
+    # Output: Broke shortest cycle. Fixing...
+    # Output: Identifying cycles --> 3 different cycles
+    # Output: Broke shortest cycle. Fixing...
+    # Output: Identifying cycles --> 3 different cycles
+    # Output: Broke shortest cycle. Fixing...
+    # Output: Identifying cycles --> 2 different cycles
+    # Output: Better than before, making backup.
+    # Output: ############
+    # Output: #F7F-7F7F-7#
+    # Output: #|||FJ||L7|#
+    # Output: #||||FJL-J|#
+    # Output: #|||LJF---J#
+    # Output: #LJL7#L---7#
+    # Output: #F--JF-7F7|#
+    # Output: #|F7#L7||||#
+    # Output: #|||F7|LJLJ#
+    # Output: #|||||L---7#
+    # Output: #LJLJL----J#
+    # Output: ############
+    # Output: Broke shortest cycle. Fixing...
+    # Output: Identifying cycles --> 2 different cycles
+    # Output: Broke shortest cycle. Fixing...
+    # Output: Identifying cycles --> 3 different cycles
+    # Output: Worse than backup, restoring from backup.
+    # Output: Broke shortest cycle. Fixing...
+    # Output: Identifying cycles --> 1 different cycles
     while True:
         printf("Fixing...\n")
         while fix(grid, dots, width, height):
             pass
 
-        printf("Identifying cycles...")
+        printf("Identifying cycles")
+        fflush(get_stdout())
         # Now we know that we will get 1 or more cycles.
         cycle_ids: int16[SIZE][SIZE]
         num_cycles = identify_cycles(grid, width, height, cycle_ids)
-        printf(" found %d different cycles\n", num_cycles)
-
-        # Find shortest cycle
-        shortest_id = -1
-        shortest_len = INT32_MAX
-        for id = 1; id <= num_cycles; id++:
-            len = 0
-            for y = 0; y < height; y++:
-                for x = 0; x < width; x++:
-                    if cycle_ids[y][x] == id:
-                        len++
-            if len < shortest_len:
-                shortest_len = len
-                shortest_id = id as int16
-        assert shortest_id != -1
+        printf(" --> %d different cycles\n", num_cycles)
 
         if num_cycles == 1:
-            print_grid(grid, NULL, width, height, cycle_ids)
+            # Output: ############
+            # Output: #F7F-7F7F-7#
+            # Output: #|||FJ||L7|#
+            # Output: #||||FJL-J|#
+            # Output: #|LJLJF---J#
+            # Output: #L--7#L---7#
+            # Output: #F--JF-7F7|#
+            # Output: #|F7#L7||||#
+            # Output: #|||F7|LJLJ#
+            # Output: #|||||L---7#
+            # Output: #LJLJL----J#
+            # Output: ############
+            print_grid(grid, NULL, cycle_ids)
+            # Output: Done!!!
             printf("Done!!!\n")
             break
 
@@ -460,14 +498,15 @@ def main() -> int:
 
         if num_cycles < backup_num_cycles:
             printf("Better than before, making backup.\n")
-            print_grid(grid, dots, width, height, cycle_ids)
+            print_grid(grid, dots, cycle_ids)
             # Take backup
             #backup = grid  # TODO(Jou): why compile very slow?
             assert sizeof(backup) == sizeof(grid)
             memcpy(backup, grid, sizeof(grid))
             backup_num_cycles = num_cycles
 
-        # Break the shortest cycle at a random dot place
+        # Find shortest cycle and break it at a random dot place
+        shortest_id = find_shortest_cycle(cycle_ids)
         rx = -1
         ry = -1
         rbest = -1
@@ -479,6 +518,9 @@ def main() -> int:
                         rbest = r
                         rx = x
                         ry = y
+        assert rx != -1
+        assert ry != -1
+
         grid[ry][rx] = "F7LJ|-"[my_rand() % 6]
         printf("Broke shortest cycle. ")
 
@@ -491,17 +533,17 @@ def main() -> int:
     for y = 0; y < height; y++:
         memmove(&grid[y][0], &grid[y][1], width)
 
-    # Output: F7F-.....7
-    # Output: |||F..|L..
-    # Output: ..||FJL-..
-    # Output: ...LJF-..J
-    # Output: L..7#L..-7
-    # Output: F..JF-.F7|
-    # Output: |F7#L..|||
-    # Output: |||F...JLJ
-    # Output: ||||..---7
+    # Output: F7F-7F7F-7
+    # Output: |||FJ||L7|
+    # Output: ||||FJL-J|
+    # Output: |LJLJF---J
+    # Output: L--7#L---7
+    # Output: F--JF-7F7|
+    # Output: |F7#L7||||
+    # Output: |||F7|LJLJ
+    # Output: |||||L---7
     # Output: LJLJL----J
-    print_grid(grid, NULL, width, height, NULL)
+    print_grid(grid, NULL, NULL)
 
     result: int64 = 0
     for y = 0; y < height; y++:

@@ -19,10 +19,8 @@ const NO_LEFT: uint8 = 0x20
 const NO_DOWN: uint8 = 0x40
 const NO_RIGHT: uint8 = 0x80
 
-const BLOCKER: uint8 = 0xf0  # the '#', aka NO_UP | NO_LEFT | NO_DOWN | NO_RIGHT
 
-
-def bits_to_letter(bits: uint8) -> byte:
+def unparse(bits: uint8) -> byte:
     # either UP or NO_UP must be set, likewise for other directions
     assert (bits & 0xf) | (bits >> 4) == 0xf
 
@@ -46,11 +44,32 @@ def bits_to_letter(bits: uint8) -> byte:
     else:
         return '.'
 
+def parse(letter: byte) -> uint8:
+    match letter:
+        case '|':
+            return UP | NO_LEFT | DOWN | NO_RIGHT
+        case '-':
+            return NO_UP | LEFT | NO_DOWN | RIGHT
+        case 'J':
+            return UP | LEFT | NO_DOWN | NO_RIGHT
+        case 'L':
+            return UP | NO_LEFT | NO_DOWN | RIGHT
+        case '7':
+            return NO_UP | DOWN | LEFT | NO_RIGHT
+        case 'F':
+            return NO_UP | DOWN | NO_LEFT | RIGHT
+        case '#':
+            return NO_UP | NO_DOWN | NO_LEFT | NO_RIGHT
+        case '.':
+            return 0xff  # all are possible
+        case _:
+            assert False
+
 
 def print_grid(grid: uint8[SIZE]*, width: int, height: int) -> None:
     for y = 0; y < height; y++:
         for x = 0; x < width; x++:
-            putchar(bits_to_letter(grid[y][x]))
+            putchar(unparse(grid[y][x]))
         putchar('\n')
 
 
@@ -179,25 +198,7 @@ def main() -> int:
         y = height++
 
         for x = 0; x < width; x++:
-            match line[x]:
-                case '|':
-                    grid[y][x] = UP | NO_LEFT | DOWN | NO_RIGHT
-                case '-':
-                    grid[y][x] = NO_UP | LEFT | NO_DOWN | RIGHT
-                case 'J':
-                    grid[y][x] = UP | LEFT | NO_DOWN | NO_RIGHT
-                case 'L':
-                    grid[y][x] = UP | NO_LEFT | NO_DOWN | RIGHT
-                case '7':
-                    grid[y][x] = NO_UP | DOWN | LEFT | NO_RIGHT
-                case 'F':
-                    grid[y][x] = NO_UP | DOWN | NO_LEFT | RIGHT
-                case '#':
-                    grid[y][x] = NO_UP | NO_DOWN | NO_LEFT | NO_RIGHT
-                case '.':
-                    grid[y][x] = 0xff  # all are possible
-                case _:
-                    assert False
+            grid[y][x] = parse(line[x])
 
     assert width > 0
     assert height > 0
@@ -207,11 +208,11 @@ def main() -> int:
     assert height + 2 <= array_count(grid)
     for y = 0; y < height; y++:
         memmove(&grid[y][1], &grid[y][0], width)
-        grid[y][0] = BLOCKER
-        grid[y][width+1] = BLOCKER
+        grid[y][0] = parse('#')
+        grid[y][width+1] = parse('#')
     memmove(grid[1], grid[0], sizeof(grid[0]) * height)
-    memset(grid[0], BLOCKER, sizeof(grid[0]))
-    memset(grid[height+1], BLOCKER, sizeof(grid[0]))
+    memset(grid[0], parse('#'), sizeof(grid[0]))
+    memset(grid[height+1], parse('#'), sizeof(grid[0]))
     width += 2
     height += 2
 
@@ -269,7 +270,7 @@ def main() -> int:
     result: int64 = 0
     for y = 0; y < height; y++:
         for x = 0; x < width; x++:
-            match bits_to_letter(grid[y][x]):
+            match unparse(grid[y][x]):
                 case '|':
                     base_print_time = 2
                 case '-':
@@ -285,7 +286,7 @@ def main() -> int:
                 case '#' | '.':
                     continue
                 case _:
-                    putchar(bits_to_letter(grid[y][x]))
+                    putchar(unparse(grid[y][x]))
                     assert False
             position_factor = 1 + y + 1000*x
             result += (base_print_time as int64) * (position_factor as int64)
