@@ -72,11 +72,11 @@ def parse(letter: byte) -> uint8:
             assert False
 
 
-def print_grid(grid: uint8[SIZE]*, dots: bool[SIZE]*, width: int, height: int, highlight: bool[SIZE]*) -> None:
+def print_grid(grid: uint8[SIZE]*, dots: bool[SIZE]*, width: int, height: int, colors: int16[SIZE]*) -> None:
     for y = 0; y < height and y < 150; y++:
         for x = 0; x < width; x++:
-            if highlight != NULL and highlight[y][x]:
-                printf("\x1b[44m%c\x1b[0m", grid[y][x])
+            if colors != NULL and colors[y][x] > 0:
+                printf("\x1b[%dm%c\x1b[0m", 41 + (colors[y][x] % 6), grid[y][x])
             elif dots != NULL and dots[y][x]:
                 printf("\x1b[40m%c\x1b[0m", grid[y][x])
             else:
@@ -188,32 +188,46 @@ def turn_around(c: byte, dx: int*, dy: int*) -> None:
             assert False
 
 
-def follow_path(grid: byte[SIZE]*, visited: bool[SIZE]*, width: int, height: int) -> int:
-    memset(visited, 0, SIZE*SIZE*sizeof(visited[0][0]))
+def follow_and_mark_one_cycle(grid: byte[SIZE]*, width: int, height: int, out: int16[SIZE]*, x: int, y: int, id: int16) -> None:
+    assert id >= 0
 
-    x = 1
-    y = 1
-    assert grid[y][x] == 'F'
-    dx = 1
+    # Pick initial direction (doesn't matter which)
+    dx = 0
     dy = 0
-    len = 0
+    dx_choices = [1, 0, -1, 0]
+    dy_choices = [0, 1, 0, -1]
+    for i = 0; i < 4; i++:
+        if allows_outdir(grid[y][x], dx_choices[i], dy_choices[i]):
+            dx = dx_choices[i]
+            dy = dy_choices[i]
+            break
+    assert dx != 0 or dy != 0
 
-    while True:
-        assert 0 <= x and x < width
-        assert 0 <= x+dx and x+dx < width
-        assert 0 <= y and y < height
-        assert 0 <= y+dy and y+dy < height
-
-        if visited[y][x]:
-            return len
-        visited[y][x] = True
+    while out[y][x] != id:
+        out[y][x] = id
 
         assert allows_outdir(grid[y][x], dx, dy)
         assert allows_outdir(grid[y + dy][x + dx], -dx, -dy)
         x += dx
         y += dy
-        len++
         turn_around(grid[y][x], &dx, &dy)
+
+        assert 0 <= x and x < width
+        assert 0 <= x+dx and x+dx < width
+        assert 0 <= y and y < height
+        assert 0 <= y+dy and y+dy < height
+
+
+# Returns biggest cycle ID, they start from 1 (useful for colored debug prints)
+def identify_cycles(grid: byte[SIZE]*, width: int, height: int, out: int16[SIZE]*) -> int16:
+    memset(out, 0, sizeof(out[0][0]) * SIZE * SIZE)  # set all to 0
+    max_id: int16 = 0
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            if grid[y][x] != '#' and out[y][x] == 0:
+                follow_and_mark_one_cycle(grid, width, height, out, x, y, ++max_id)
+                assert out[y][x] == max_id
+    return max_id
 
 
 def next(c: byte) -> byte:
@@ -422,85 +436,70 @@ def main() -> int:
         while fix(grid, dots, width, height):
             pass
 
-        # Now we know that we will get some cycle. But how long?
-        cycle: bool[SIZE][SIZE]
-        actual_cycle_len = follow_path(grid, cycle, width, height)
-        printf("Got cycle of length %zd (want: %d)\n", actual_cycle_len, full_cycle_len)
+        # Now we know that we will get 1 or more cycles.
+        cycle_ids: int16[SIZE][SIZE]
+        num_cycles = identify_cycles(grid, width, height, cycle_ids)
 
-        if actual_cycle_len == full_cycle_len:
-            print_grid(grid, NULL, width, height, NULL)
+        # Find number of points involved in each cycle
+        cycle_lengths: int16[1000]
+        memset(cycle_lengths, 0, sizeof(cycle_lengths))
+        assert num_cycles < array_count(cycle_lengths)
+        for y = 0; y < height; y++:
+            for x = 0; x < width; x++:
+                id = cycle_ids[y][x]
+                if id > 0:
+                    assert 1 <= id and id <= num_cycles
+                    assert id < array_count(cycle_lengths)
+                    cycle_lengths[id]++
+
+        # Identify longest and shortest cycle
+        shortest_id = 1
+        longest_id = 1
+        for id = 1; id < num_cycles; id++:
+            if cycle_lengths[id] < cycle_lengths[shortest_id]:
+                shortest_id = id
+            if cycle_lengths[id] > cycle_lengths[longest_id]:
+                longest_id = id
+
+        printf("Got %d different cycles. Lengths:", num_cycles)
+        for id = 1; id <= num_cycles; id++:
+            printf(" %d", cycle_lengths[id])
+        printf(". Want one cycle of length %d.\n", full_cycle_len)
+
+        if cycle_lengths[longest_id] == full_cycle_len:
+            print_grid(grid, NULL, width, height, cycle_ids)
+            printf("Done!!!\n")
             break
 
-        if actual_cycle_len < backup_cycle_len:
+        if cycle_lengths[longest_id] < backup_cycle_len:
             printf("Worse than backup, restoring from backup.\n")
             # It became worse, restore from backup
             #backup = grid  # TODO(Jou): why compile very slow?
             assert sizeof(backup) == sizeof(grid)
             memcpy(grid, backup, sizeof(grid))
 
-        if actual_cycle_len > backup_cycle_len:
+        if cycle_lengths[longest_id] > backup_cycle_len:
             printf("Better than before, making backup.\n")
-            print_grid(grid, dots, width, height, cycle)
+            print_grid(grid, dots, width, height, cycle_ids)
             # Take backup
             #backup = grid  # TODO(Jou): why compile very slow?
             assert sizeof(backup) == sizeof(grid)
             memcpy(backup, grid, sizeof(grid))
-            backup_cycle_len = actual_cycle_len
+            backup_cycle_len = cycle_lengths[longest_id]
 
-        # Break the cycle at a random dot place
+        # Break the shortest cycle at a random dot place
         rx = -1
         ry = -1
         rbest = -1
         for y = 0; y < height; y++:
             for x = 0; x < width; x++:
-                if cycle[y][x] and dots[y][x]:
+                if cycle_ids[y][x] == shortest_id and dots[y][x]:
                     r = rand()
                     if r > rbest:
                         rbest = r
                         rx = x
                         ry = y
         grid[ry][rx] = "F7LJ|-"[rand() % 6]
-        printf("Broke cycle. ")
+        printf("Broke shortest cycle. ")
 
-#    if visited.len < full_cycle_len:
-#        printf("Cycle too short :( %zd < %d\n", visited.len, full_cycle_len)
-#        return 1
-
-#    dots_along_path = List[int[2]]{}
-#
-#    for count = 0; ; count++:
-#        visited: bool[SIZE][SIZE]
-#        memset(visited, 0, sizeof(visited))
-#
-#        assert grid[1][1] == 'F'  # just beyond the '#' padding
-#        follow_path(grid, full_cycle_len, visited, dots, &dots_along_path, count&1, 1-(count&1))
-#        follow_path(grid, full_cycle_len, visited, dots, &dots_along_path, 0, 1)
-#
-#        if dots_along_path.len == full_cycle_len:
-#            break
-#
-#        # Change something randomly to hopefully not get stuck again
-#        changed = False
-#        while dots_along_path.len > 0:
-#            xy = dots_along_path.pop()
-#            x = xy[0]
-#            y = xy[1]
-#            if dots[y][x] and not changed:
-#                grid[y][x] = next(grid[y][x])
-#                while grid[y][x] != '.' and is_blocking_something_else(grid, x, y):
-#                    grid[y][x] = next(grid[y][x])
-#                # If we roll back to '.' it means we need to backtrack more
-#                if grid[y][x] != '.':
-#                    # Small chance to backtrack even more, prevents getting stuck
-#                    changed = (rand() > 0.001*RAND_MAX)
-#
-#        if count % 100001 == 0:
-#            print_grid(grid, width, height, visited)
-#            usleep(10000)
-#
-#        print_grid(grid, width, height, visited)
-#        if getchar() == EOF:
-#            return 1
-#
-#    print_grid(grid, width, height, visited)
     return 0
