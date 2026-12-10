@@ -1,6 +1,6 @@
 import "stdlib/io.jou"
+import "stdlib/limits.jou"
 import "stdlib/list.jou"
-import "stdlib/random.jou"
 import "stdlib/process.jou"
 import "stdlib/math.jou"
 import "stdlib/assert.jou"
@@ -24,6 +24,23 @@ const NO_UP: uint8 = 0x10  # this flag means: it is possible that we don't go up
 const NO_LEFT: uint8 = 0x20
 const NO_DOWN: uint8 = 0x40
 const NO_RIGHT: uint8 = 0x80
+
+
+# Let's avoid rand(), so that we get the same random numbers on all platforms
+#
+# Another reason is that this is called a lot here, helps if it's fast
+#
+# TODO(Jou): this is copy/pasted into a few places now... stdlib?
+global my_rand_state: uint64 = 12345123451234512345
+
+def my_rand() -> int:
+    # This is perhaps the simplest random generator I've seen online.
+    #
+    # It is from section "4. Marsaglia’s Xorshift Generators" in a paper
+    # titled "Note on Marsaglia's Xorshift Random Number Generators"
+    my_rand_state ^= my_rand_state << 7
+    my_rand_state ^= my_rand_state >> 9
+    return my_rand_state & 0x7fff_ffff
 
 
 def unparse(bits: uint8) -> byte:
@@ -157,7 +174,7 @@ def allows_outdir(c: byte, dx: int, dy: int) -> bool:
         case '.':
             return False  # must be replaced with something else first
         case _:
-            printf("todo %c\n", c)
+            printf("todo '%c'\n", c)
             assert False
 
 
@@ -266,26 +283,6 @@ global debug_thing: int
 
 # Returns whether any problems were detected
 def fix(grid: byte[SIZE]*, dots: bool[SIZE]*, width: int, height: int) -> bool:
-    #if rand() < 0.0001*RAND_MAX:
-    if False:
-        # Sometimes make a random change to a random dot, even if correct.
-        # Prevents getting stuck.
-        rx = -1
-        ry = -1
-        rbest = -1
-        for y = 0; y < height; y++:
-            for x = 0; x < width; x++:
-                if dots[y][x]:
-                    r = rand()
-                    if r > rbest:
-                        rbest = r
-                        rx = x
-                        ry = y
-        assert rx != -1
-        assert ry != -1
-        grid[ry][rx] = "F7LJ|-"[rand() % 6]
-        return True
-
     # Only dot places will ever be added here
     bad_dots: bool[SIZE][SIZE]
     memset(bad_dots, 0, sizeof(bad_dots))
@@ -315,7 +312,7 @@ def fix(grid: byte[SIZE]*, dots: bool[SIZE]*, width: int, height: int) -> bool:
         for y = 0; y < height; y++:
             for x = 0; x < width; x++:
                 if bad_dots[y][x]:
-                    r = rand()
+                    r = my_rand()
                     if r > rbest:
                         rbest = r
                         rx = x
@@ -327,7 +324,7 @@ def fix(grid: byte[SIZE]*, dots: bool[SIZE]*, width: int, height: int) -> bool:
         # Try to fix it
         limit = 10
         while limit --> 0:
-            grid[ry][rx] = "F7LJ|-"[rand() % 6]
+            grid[ry][rx] = "F7LJ|-"[my_rand() % 6]
             if not is_problem(grid, rx, ry):
                 break
 
@@ -418,74 +415,57 @@ def main() -> int:
     for y = 0; y < height; y++:
         for x = 0; x < width; x++:
             if dots[y][x]:
-                grid[y][x] = "F7LJ|-"[rand() % 6]
-
-    # Find length of the cycle we want
-    full_cycle_len = 0
-    for y = 0; y < height; y++:
-        for x = 0; x < width; x++:
-            if grid[y][x] != '#':
-                full_cycle_len++
+                grid[y][x] = "F7LJ|-"[my_rand() % 6]
 
     backup: byte[SIZE][SIZE]
     memset(backup, 0, sizeof(backup))  # should never be used, hope catch bug
-    backup_cycle_len = -1
+    backup_num_cycles = INT32_MAX
 
     while True:
         printf("Fixing...\n")
         while fix(grid, dots, width, height):
             pass
 
+        printf("Identifying cycles...")
         # Now we know that we will get 1 or more cycles.
         cycle_ids: int16[SIZE][SIZE]
         num_cycles = identify_cycles(grid, width, height, cycle_ids)
+        printf(" found %d different cycles\n", num_cycles)
 
-        # Find number of points involved in each cycle
-        cycle_lengths: int16[1000]
-        memset(cycle_lengths, 0, sizeof(cycle_lengths))
-        assert num_cycles < array_count(cycle_lengths)
-        for y = 0; y < height; y++:
-            for x = 0; x < width; x++:
-                id = cycle_ids[y][x]
-                if id > 0:
-                    assert 1 <= id and id <= num_cycles
-                    assert id < array_count(cycle_lengths)
-                    cycle_lengths[id]++
-
-        # Identify longest and shortest cycle
-        shortest_id = 1
-        longest_id = 1
-        for id = 1; id < num_cycles; id++:
-            if cycle_lengths[id] < cycle_lengths[shortest_id]:
-                shortest_id = id
-            if cycle_lengths[id] > cycle_lengths[longest_id]:
-                longest_id = id
-
-        printf("Got %d different cycles. Lengths:", num_cycles)
+        # Find shortest cycle
+        shortest_id = -1
+        shortest_len = INT32_MAX
         for id = 1; id <= num_cycles; id++:
-            printf(" %d", cycle_lengths[id])
-        printf(". Want one cycle of length %d.\n", full_cycle_len)
+            len = 0
+            for y = 0; y < height; y++:
+                for x = 0; x < width; x++:
+                    if cycle_ids[y][x] == id:
+                        len++
+            if len < shortest_len:
+                shortest_len = len
+                shortest_id = id as int16
+        assert shortest_id != -1
 
-        if cycle_lengths[longest_id] == full_cycle_len:
+        if num_cycles == 1:
             print_grid(grid, NULL, width, height, cycle_ids)
             printf("Done!!!\n")
             break
 
-        if cycle_lengths[longest_id] < backup_cycle_len:
+        if num_cycles > backup_num_cycles:
             printf("Worse than backup, restoring from backup.\n")
             # It became worse, restore from backup
             #backup = grid  # TODO(Jou): why compile very slow?
             assert sizeof(backup) == sizeof(grid)
             memcpy(grid, backup, sizeof(grid))
 
-        if cycle_lengths[longest_id] > backup_cycle_len:
+        if num_cycles < backup_num_cycles:
             printf("Better than before, making backup.\n")
             print_grid(grid, dots, width, height, cycle_ids)
             # Take backup
             #backup = grid  # TODO(Jou): why compile very slow?
             assert sizeof(backup) == sizeof(grid)
             memcpy(backup, grid, sizeof(grid))
-            backup_cycle_len = cycle_lengths[longest_id]
+            backup_num_cycles = num_cycles
 
         # Break the shortest cycle at a random dot place
         rx = -1
@@ -494,12 +474,58 @@ def main() -> int:
         for y = 0; y < height; y++:
             for x = 0; x < width; x++:
                 if cycle_ids[y][x] == shortest_id and dots[y][x]:
-                    r = rand()
+                    r = my_rand()
                     if r > rbest:
                         rbest = r
                         rx = x
                         ry = y
-        grid[ry][rx] = "F7LJ|-"[rand() % 6]
+        grid[ry][rx] = "F7LJ|-"[my_rand() % 6]
         printf("Broke shortest cycle. ")
 
+    # Undo the padding we did
+    assert width > 2
+    assert height > 2
+    width -= 2
+    height -= 2
+    memmove(&grid[0], &grid[1], sizeof(grid[0]) * height)
+    for y = 0; y < height; y++:
+        memmove(&grid[y][0], &grid[y][1], width)
+
+    # Output: F7F-.....7
+    # Output: |||F..|L..
+    # Output: ..||FJL-..
+    # Output: ...LJF-..J
+    # Output: L..7#L..-7
+    # Output: F..JF-.F7|
+    # Output: |F7#L..|||
+    # Output: |||F...JLJ
+    # Output: ||||..---7
+    # Output: LJLJL----J
+    print_grid(grid, NULL, width, height, NULL)
+
+    result: int64 = 0
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            match grid[y][x]:
+                case '|':
+                    base_print_time = 2
+                case '-':
+                    base_print_time = 3
+                case 'F':
+                    base_print_time = 5
+                case '7':
+                    base_print_time = 7
+                case 'L':
+                    base_print_time = 11
+                case 'J':
+                    base_print_time = 13
+                case '#' | '.':
+                    continue
+                case _:
+                    putchar(grid[y][x])
+                    assert False
+            position_factor = 1 + y + 1000*x
+            result += (base_print_time as int64) * (position_factor as int64)
+
+    printf("%lld\n", result)  # Output: 2663193
     return 0
