@@ -1,4 +1,5 @@
 import "stdlib/io.jou"
+import "stdlib/process.jou"
 import "stdlib/math.jou"
 import "stdlib/assert.jou"
 import "stdlib/mem.jou"
@@ -68,10 +69,15 @@ def parse(letter: byte) -> uint8:
             assert False
 
 
+global the_highlight: int*
+
 def print_grid(grid: uint8[SIZE]*, width: int, height: int) -> None:
     for y = 0; y < height; y++:
         for x = 0; x < width; x++:
-            putchar(unparse(grid[y][x]))
+            if the_highlight != NULL and x == the_highlight[0] and y == the_highlight[1]:
+                printf("\x1b[43m%c\x1b[0m", unparse(grid[y][x]))
+            else:
+                putchar(unparse(grid[y][x]))
         putchar('\n')
 
 
@@ -231,7 +237,7 @@ def looks_like_big_cycle(grid: uint8[SIZE]*, width: int, height: int, start_x: i
 
 
 def dist(a: double[2], b: int[2]) -> double:
-    return hypot(a[0]-b[0], a[1]-b[1])
+    return hypot(a[0]-b[0], 2*(a[1]-b[1]))
 
 
 def main() -> int:
@@ -383,9 +389,13 @@ def main() -> int:
 #        if DEBUG:
 #            getchar()
         if PROGRESS and i_dot > best_progress:
+            the_highlight = dots[i_dot-1]
             print_grid(grid, width, height)
-            printf("Progress: %d/%d\n\n", i_dot, ndots)
+            the_highlight = NULL
+            printf("Progress: %d/%d\n", i_dot, ndots)
             best_progress = i_dot
+#            if getchar() == EOF:
+#                exit(1)
 
     if DEBUG:
         print_grid(grid, width, height)
