@@ -1,0 +1,68 @@
+import "stdlib/str.jou"
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput.txt")
+
+
+def find_S(grid: byte**, width: int, height: int, x: int, y: int) -> int:
+    assert 0 <= x and x < width
+    assert 0 <= y and y < height
+    assert grid[y][x] == '@'
+    grid[y][x] = 'v'  # visited
+
+    for result = 1; ; result++:
+        # Mark neighbors of visited as new
+        for y = 0; y < height; y++:
+            for x = 0; x < width; x++:
+                if grid[y][x] == 'v':
+                    for dx = -1; dx <= 1; dx++:
+                        for dy = -1; dy <= 1; dy++:
+                            if dx == 0 or dy == 0:
+                                if grid[y + dy][x + dx] == 'S':
+                                    # Found it!!!
+                                    for yy = 0; yy < height; yy++:
+                                        for xx = 0; xx < width; xx++:
+                                            if grid[yy][xx] == 'v' or grid[yy][xx] == 'n':
+                                                grid[yy][xx] = '.'
+                                    return result
+                                if grid[y + dy][x + dx] == '.':
+                                    grid[y + dy][x + dx] = 'n'  # new
+
+        # Change new to visited
+        for y = 0; y < height; y++:
+            for x = 0; x < width; x++:
+                if grid[y][x] == 'n':
+                    grid[y][x] = 'v'
+
+
+def main() -> int:
+    result: int64 = 1
+
+    p = &input[0]
+    while *p != '\0':
+        grid: byte*[100]
+        width = -1
+        height = 0
+        while True:
+            line = take_line(&p)
+            if *line == '\0':
+                break
+            assert height < array_count(grid)
+            assert width == -1 or width == strlen(line)
+            grid[height++] = line
+            width = strlen(line) as int
+        assert width > 0
+        assert height > 0
+
+        temp_result = 0
+        for y = 0; y < height; y++:
+            for x = 0; x < width; x++:
+                if grid[y][x] == '@':
+                    temp_result += find_S(grid, width, height, x, y)
+        result *= temp_result
+
+    printf("%lld\n", result)  # Output: 48384
+
+    return 0
