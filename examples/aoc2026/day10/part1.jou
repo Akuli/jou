@@ -6,6 +6,13 @@ import "../utils.jou"
 global input = embed_text_file("sampleinput.txt")
 
 
+def replace(grid: byte**, width: int, height: int, old: byte, new: byte) -> None:
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            if grid[y][x] == old:
+                grid[y][x] = new
+
+
 def find_S(grid: byte**, width: int, height: int, x: int, y: int) -> int:
     assert 0 <= x and x < width
     assert 0 <= y and y < height
@@ -16,25 +23,22 @@ def find_S(grid: byte**, width: int, height: int, x: int, y: int) -> int:
         # Mark neighbors of visited as new
         for y = 0; y < height; y++:
             for x = 0; x < width; x++:
-                if grid[y][x] == 'v':
-                    for dx = -1; dx <= 1; dx++:
-                        for dy = -1; dy <= 1; dy++:
-                            if dx == 0 or dy == 0:
-                                if grid[y + dy][x + dx] == 'S':
-                                    # Found it!!!
-                                    for yy = 0; yy < height; yy++:
-                                        for xx = 0; xx < width; xx++:
-                                            if grid[yy][xx] == 'v' or grid[yy][xx] == 'n':
-                                                grid[yy][xx] = '.'
-                                    return result
-                                if grid[y + dy][x + dx] == '.':
-                                    grid[y + dy][x + dx] = 'n'  # new
+                if grid[y][x] != 'v':
+                    continue
+                dx_array = [1, 0, -1, 0]
+                dy_array = [0, 1, 0, -1]
+                for i = 0; i < 4; i++:
+                    dx = dx_array[i]
+                    dy = dy_array[i]
+                    if grid[y + dy][x + dx] == 'S':
+                        # Found it!!!
+                        replace(grid, width, height, 'v', '.')
+                        replace(grid, width, height, 'n', '.')
+                        return result
+                    if grid[y + dy][x + dx] == '.':
+                        grid[y + dy][x + dx] = 'n'  # new
 
-        # Change new to visited
-        for y = 0; y < height; y++:
-            for x = 0; x < width; x++:
-                if grid[y][x] == 'n':
-                    grid[y][x] = 'v'
+        replace(grid, width, height, 'n', 'v')
 
 
 def main() -> int:
