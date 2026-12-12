@@ -1,4 +1,6 @@
 import "stdlib/str.jou"
+import "stdlib/intnative.jou"
+import "stdlib/random.jou"
 import "stdlib/limits.jou"
 import "stdlib/list.jou"
 import "stdlib/assert.jou"
@@ -7,12 +9,13 @@ import "stdlib/mem.jou"
 import "../utils.jou"
 import "./murmur_hash.jou"
 
-global input = embed_text_file("input-biggest.txt")
+global input = embed_text_file("sampleinput.txt")
 
 
 class State:
-    robots: int[2][15]  # my input has at most 12 robots per grid
+    robots: int[2][5]
 
+    @public  # silence unused function warning
     def print(self) -> None:
         printf("robots =")
         for i = 0; i < array_count(self.robots); i++:
@@ -21,6 +24,7 @@ class State:
         printf("\n")
 
 
+# This contains several million items with my input
 class StateSet:
     states: List[State]
     hashmap: int*
@@ -66,41 +70,45 @@ class StateSet:
             self.hashmap[hi] = i as int
 
 
-def solve_grid(grid: byte**, width: int, height: int) -> int:
+def step_robots(grid: byte**, robots: int[2]*, nrobots: int, c: byte) -> None:
+    match c:
+        case 'U':
+            dx = 0
+            dy = -1
+        case 'D':
+            dx = 0
+            dy = 1
+        case 'L':
+            dx = -1
+            dy = 0
+        case 'R':
+            dx = 1
+            dy = 0
+        case _:
+            assert False
+
+    for r = robots; r < &robots[nrobots]; r++:
+        assert grid[(*r)[1]][(*r)[0]] != '#'
+        if grid[(*r)[1] + dy][(*r)[0] + dx] != '#':
+            *r += [dx, dy]
+
+
+def solve_grid_big_state_set(grid: byte**, initial_robots: int[2]*, nrobots: int) -> int:
     initial_state = State{}
-    nrobots = 0
-    for y = 0; y < height; y++:
-        for x = 0; x < width; x++:
-            if grid[y][x] == '@':
-                assert nrobots < array_count(initial_state.robots)
-                initial_state.robots[nrobots++] = [x, y]
-    assert nrobots > 0
+    assert nrobots <= array_count(initial_state.robots)
+    memcpy(initial_state.robots, initial_robots, nrobots * sizeof(initial_robots[0]))
 
     ss = StateSet{}
     ss.add(initial_state)
 
     for result = 1; ; result++:
-        printf("step %d: there are %zd states\n", result, ss.states.len)
-        ss.states.end()[-1].print()
-        if ss.states.len < 30:
-            printf("  hash map:")
-            for i = 0; i < 2*ss.states.capacity; i++:
-                printf(" %d", ss.hashmap[i])
-            printf("\n")
         # Make new states where all robots have moved
         temp_copy = List[State]{}
         temp_copy.extend(ss.states)
         for s = temp_copy.ptr; s < temp_copy.end(); s++:
-            dx_array = [1, 0, -1, 0]
-            dy_array = [0, 1, 0, -1]
             for i = 0; i < 4; i++:
-                dx = dx_array[i]
-                dy = dy_array[i]
                 new_state = *s
-                for r = &new_state.robots[0]; r < &new_state.robots[nrobots]; r++:
-                    grid_value = grid[(*r)[1] + dy][(*r)[0] + dx]
-                    if grid_value != '#':
-                        *r += [dx, dy]
+                step_robots(grid, new_state.robots, nrobots, "UDLR"[i])
                 ss.add(new_state)
         free(temp_copy.ptr)
 
@@ -111,9 +119,51 @@ def solve_grid(grid: byte**, width: int, height: int) -> int:
                 if grid[(*r)[1]][(*r)[0]] != 'S':
                     all_found_it = False
             if all_found_it:
-                printf("returning %d\n", result)
                 ss.free()
                 return result
+
+
+def is_solved(grid: byte**, robots: int[2]*, nrobots: int) -> bool:
+    for r = robots; r < &robots[nrobots]; r++:
+        if grid[(*r)[1]][(*r)[0]] != 'S':
+            return False
+    return True
+
+# My input has one grid with many robots. The number of states explodes, but
+# this function handles it without much trouble.
+def solve_grid_best_of_many_tries(grid: byte**, initial_robots: int[2][15], nrobots: int) -> int:
+    path = List[byte]{}
+    best = INT32_MAX
+
+    for repeat = 0; repeat < 1000; repeat++:
+        # Just find any path whatsoever that gets us where we want to be
+        robots = initial_robots
+        path.len = 0
+        while not is_solved(grid, robots, nrobots):
+            c = "UDLR"[rand() % 4]
+            step_robots(grid, robots, nrobots, c)
+            path.append(c)
+
+        # Check if less steps would do by deleting substrings
+        # This is pretty fast even when the path is very long.
+        i: intnative
+        for sub_len: intnative = path.len - 1; sub_len >= 1; sub_len //= 2:
+            for sub_offset: intnative = 0; sub_offset + sub_len < path.len; sub_offset += (sub_len//10) + 1:
+                robots = initial_robots
+                for i = 0; i < sub_offset; i++:
+                    step_robots(grid, robots, nrobots, path.ptr[i])
+                for i = sub_offset + sub_len; i < path.len; i++:
+                    step_robots(grid, robots, nrobots, path.ptr[i])
+
+                if is_solved(grid, robots, nrobots):
+                    memmove(&path.ptr[sub_offset], &path.ptr[sub_offset + sub_len], path.len - (sub_offset + sub_len))
+                    path.len -= sub_len
+
+        if path.len < best:
+            best = path.len as int
+
+    free(path.ptr)
+    return best
 
 
 def main() -> int:
@@ -135,9 +185,61 @@ def main() -> int:
         assert width > 0
         assert height > 0
 
+        # Make sure it's surrounded by '#', don't need to worry about indexing
+        # out of bounds so much
+        for y = 0; y < height; y++:
+            for x = 0; x < width; x++:
+                if x == 0 or x == width-1 or y == 0 or y == height-1:
+                    assert grid[y][x] == '#'
+
+        # My input has at most 12 robots per grid
+        robots: int[2][15]
+        memset(robots, 0, sizeof(robots))  # not sure if needed... the whole array does get passed around so maybe?
+        nrobots = 0
+        for y = 0; y < height; y++:
+            for x = 0; x < width; x++:
+                if grid[y][x] == '@':
+                    assert nrobots < array_count(robots)
+                    robots[nrobots++] = [x, y]
+        assert nrobots > 0
+
+        # Output: ###################
+        # Output: #@#...#@....#@....#
+        # Output: #.#.#.#.###.#.#####
+        # Output: #...#.#.#.#.#.#...#
+        # Output: #.#####.#.#.#.#.#.#
+        # Output: #....S#...#S#...#S#
+        # Output: ###################
+        # Output: --> 21
+        # Output: #########################
+        # Output: #@..#.#@....#@..#.#@....#
+        # Output: #.###.#.#####.#.#.#####.#
+        # Output: #.....#.#...#.#.#.#.#...#
+        # Output: #####.#.#.###.###.#.#.###
+        # Output: #....S#....S#....S#....S#
+        # Output: #########################
+        # Output: --> 16
+        # Output: #########################
+        # Output: #@..#...#@....#.#@......#
+        # Output: #.#.#.#.#.#####.#.#.#####
+        # Output: #.#...#.#.#.....#.#.....#
+        # Output: #.#######.#.###.#.#####.#
+        # Output: #...#...#.#...#.#.#...#.#
+        # Output: #.#.#.###.###.#.#.###.#.#
+        # Output: #.#....S#.....#S#...#..S#
+        # Output: #########################
+        # Output: --> 34
+
         for y = 0; y < height; y++:
             puts(grid[y])
-        result *= solve_grid(grid, width, height)
+
+        if nrobots > array_count(State{}.robots):
+            grid_result = solve_grid_best_of_many_tries(grid, robots, nrobots)
+        else:
+            grid_result = solve_grid_big_state_set(grid, robots, nrobots)
+        printf("--> %d\n", grid_result)
+
+        result *= grid_result
 
     # For whatever reason, AoC puzzle doesn't mention the result, but describes
     # that you need to do 21*16*34 to get it.
