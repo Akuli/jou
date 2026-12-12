@@ -37,7 +37,7 @@ class StateSet:
         if self.states.len == 0:
             return False
 
-        hashmap_capacity = 2*self.states.capacity
+        hashmap_capacity = 4*self.states.capacity
         h = MurmurHash3_x64_128(s as byte*, sizeof(*s))
         for hi = h[0] % hashmap_capacity; self.hashmap[hi] != -1; hi = (hi+1) % hashmap_capacity:
             if memcmp(&self.states.ptr[self.hashmap[hi]], s, sizeof(*s)) == 0:
@@ -48,9 +48,9 @@ class StateSet:
         if self.has(&s):
             return
 
-        old_hashmap_capacity = 2*self.states.capacity
+        old_hashmap_capacity = 4*self.states.capacity
         self.states.append(s)
-        hashmap_capacity = 2*self.states.capacity
+        hashmap_capacity = 4*self.states.capacity
 
         if old_hashmap_capacity == hashmap_capacity:
             i = self.states.len - 1
