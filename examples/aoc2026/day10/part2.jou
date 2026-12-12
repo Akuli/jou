@@ -1,0 +1,104 @@
+import "stdlib/str.jou"
+import "stdlib/intnative.jou"
+import "stdlib/list.jou"
+import "stdlib/math.jou"
+import "stdlib/sort.jou"
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/mem.jou"
+import "../utils.jou"
+
+global input = embed_text_file("input.txt")
+
+
+class State:
+    robots: int[2][15]  # my input has at most 12 robots per grid
+
+    def print(self) -> None:
+        printf("robots =")
+        for i = 0; i < array_count(self.robots); i++:
+            if self.robots[i][0] != 0:
+                printf(" [%d,%d]", self.robots[i][0], self.robots[i][1])
+        printf("\n")
+
+
+def compare_states(s1: State*, s2: State*) -> int:
+    # This compares a bunch of zeros at the end when nrobots is small, but doesn't matter
+    return memcmp(s1.robots, s2.robots, sizeof(s1.robots))
+
+
+def solve_grid(grid: byte**, width: int, height: int) -> int:
+    initial_state = State{}
+    nrobots = 0
+    for y = 0; y < height; y++:
+        for x = 0; x < width; x++:
+            if grid[y][x] == '@':
+                assert nrobots < array_count(initial_state.robots)
+                initial_state.robots[nrobots++] = [x, y]
+    assert nrobots > 0
+
+    states = List[State]{}
+    states.append(initial_state)
+
+    for result = 1; ; result++:
+        # Make new states where all robots have moved
+        states.grow(5*states.len)  # make sure it does not move around in memory
+        for s = &states.end()[-1]; s >= states.ptr; s--:
+            dx_array = [1, 0, -1, 0]
+            dy_array = [0, 1, 0, -1]
+            for i = 0; i < 4; i++:
+                dx = dx_array[i]
+                dy = dy_array[i]
+                new_state = *s
+                for r = &new_state.robots[0]; r < &new_state.robots[nrobots]; r++:
+                    grid_value = grid[(*r)[1] + dy][(*r)[0] + dx]
+                    if grid_value == 'S' or grid_value == '.' or grid_value == '@':
+                        *r += [dx, dy]
+                states.ptr[states.len++] = new_state
+
+        # Merge duplicate states, assign lowest number of steps
+        Sorter[State]{}.sort(states.ptr, states.len, compare_states)
+        new_len: intnative = 1  # always keep first
+        for s = &states.ptr[1]; s < states.end(); s++:
+            if compare_states(&s[-1], s) != 0:
+                states.ptr[new_len++] = *s
+        states.len = new_len
+
+        # Check if all robots reached S
+        for s = states.ptr; s < states.end(); s++:
+            all_found_it = True
+            for r = &s.robots[0]; r < &s.robots[nrobots]; r++:
+                if grid[(*r)[1]][(*r)[0]] != 'S':
+                    all_found_it = False
+            if all_found_it:
+                printf("returning %d\n", result)
+                free(states.ptr)
+                return result
+
+
+def main() -> int:
+    result: int64 = 1
+
+    p = &input[0]
+    while *p != '\0':
+        grid: byte*[100]
+        width = -1
+        height = 0
+        while True:
+            line = take_line(&p)
+            if *line == '\0':
+                break
+            assert height < array_count(grid)
+            assert width == -1 or width == strlen(line)
+            grid[height++] = line
+            width = strlen(line) as int
+        assert width > 0
+        assert height > 0
+
+        result *= solve_grid(grid, width, height)
+
+    # For whatever reason, AoC puzzle doesn't mention the result, but describes
+    # that you need to do 21*16*34 to get it.
+    printf("%lld\n", result)  # Output: 11424
+
+    return 0
