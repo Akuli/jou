@@ -1,7 +1,8 @@
 import "stdlib/str.jou"
+import "stdlib/math.jou"
+import "stdlib/random.jou"
 import "stdlib/intnative.jou"
 import "stdlib/list.jou"
-import "stdlib/math.jou"
 import "stdlib/sort.jou"
 import "stdlib/assert.jou"
 import "stdlib/io.jou"
@@ -11,69 +12,81 @@ import "../utils.jou"
 global input = embed_text_file("input.txt")
 
 
-class State:
-    robots: int[2][15]  # my input has at most 12 robots per grid
+def step_robots(grid: byte**, robots: int[2]*, nrobots: int, c: byte) -> None:
+    match c:
+        case 'U':
+            dx = 0
+            dy = -1
+        case 'D':
+            dx = 0
+            dy = 1
+        case 'L':
+            dx = -1
+            dy = 0
+        case 'R':
+            dx = 1
+            dy = 0
+        case _:
+            assert False
 
-    def print(self) -> None:
-        printf("robots =")
-        for i = 0; i < array_count(self.robots); i++:
-            if self.robots[i][0] != 0:
-                printf(" [%d,%d]", self.robots[i][0], self.robots[i][1])
-        printf("\n")
+    for r = robots; r < &robots[nrobots]; r++:
+        assert grid[(*r)[1]][(*r)[0]] != '#'
+        if grid[(*r)[1] + dy][(*r)[0] + dx] != '#':
+            *r += [dx, dy]
 
 
-def compare_states(s1: State*, s2: State*) -> int:
-    # This compares a bunch of zeros at the end when nrobots is small, but doesn't matter
-    return memcmp(s1.robots, s2.robots, sizeof(s1.robots))
+def is_solved(grid: byte**, robots: int[2]*, nrobots: int) -> bool:
+    for r = robots; r < &robots[nrobots]; r++:
+        if grid[(*r)[1]][(*r)[0]] != 'S':
+            return False
+    return True
 
 
 def solve_grid(grid: byte**, width: int, height: int) -> int:
-    initial_state = State{}
+    # My input has at most 12 robots per grid
+    initial_robots: int[2][15]
+    memset(initial_robots, 0, sizeof(initial_robots))
+
     nrobots = 0
     for y = 0; y < height; y++:
         for x = 0; x < width; x++:
             if grid[y][x] == '@':
-                assert nrobots < array_count(initial_state.robots)
-                initial_state.robots[nrobots++] = [x, y]
+                assert nrobots < array_count(initial_robots)
+                initial_robots[nrobots++] = [x, y]
     assert nrobots > 0
 
-    states = List[State]{}
-    states.append(initial_state)
+    # Just find any path whatsoever that gets us where we want to be
+    robots = initial_robots
+    path = List[byte]{}
+    while not is_solved(grid, robots, nrobots):
+        c = "UDLR"[rand() % 4]
+        step_robots(grid, robots, nrobots, c)
+        path.append(c)
 
-    for result = 1; ; result++:
-        # Make new states where all robots have moved
-        states.grow(5*states.len)  # make sure it does not move around in memory
-        for s = &states.end()[-1]; s >= states.ptr; s--:
-            dx_array = [1, 0, -1, 0]
-            dy_array = [0, 1, 0, -1]
-            for i = 0; i < 4; i++:
-                dx = dx_array[i]
-                dy = dy_array[i]
-                new_state = *s
-                for r = &new_state.robots[0]; r < &new_state.robots[nrobots]; r++:
-                    grid_value = grid[(*r)[1] + dy][(*r)[0] + dx]
-                    if grid_value == 'S' or grid_value == '.' or grid_value == '@':
-                        *r += [dx, dy]
-                states.ptr[states.len++] = new_state
+    #printf("Took %zd steps.\n", path.len)
 
-        # Merge duplicate states, assign lowest number of steps
-        Sorter[State]{}.sort(states.ptr, states.len, compare_states)
-        new_len: intnative = 1  # always keep first
-        for s = &states.ptr[1]; s < states.end(); s++:
-            if compare_states(&s[-1], s) != 0:
-                states.ptr[new_len++] = *s
-        states.len = new_len
+    # Check if less steps would do by deleting substrings
+    # This tries to avoid heavy iteration when the path hasn't shrunk much yet.
+    i: intnative
+    for sub_len: intnative = path.len - 1; sub_len >= 1; sub_len //= 2:
+        for sub_offset: intnative = 0; sub_offset + sub_len < path.len; sub_offset += (sub_len//10) + 1:
+            robots = initial_robots
+            for i = 0; i < sub_offset; i++:
+                step_robots(grid, robots, nrobots, path.ptr[i])
+            for i = sub_offset + sub_len; i < path.len; i++:
+                step_robots(grid, robots, nrobots, path.ptr[i])
 
-        # Check if all robots reached S
-        for s = states.ptr; s < states.end(); s++:
-            all_found_it = True
-            for r = &s.robots[0]; r < &s.robots[nrobots]; r++:
-                if grid[(*r)[1]][(*r)[0]] != 'S':
-                    all_found_it = False
-            if all_found_it:
-                printf("returning %d\n", result)
-                free(states.ptr)
-                return result
+            if is_solved(grid, robots, nrobots):
+                memmove(&path.ptr[sub_offset], &path.ptr[sub_offset + sub_len], path.len - (sub_offset + sub_len))
+                path.len -= sub_len
+    printf("Reduced to %zd steps.\n", path.len)
+
+#    path.append('\0')
+#    puts(path.ptr)
+
+    free(path.ptr)
+
+    return 0
 
 
 def main() -> int:
@@ -95,7 +108,20 @@ def main() -> int:
         assert width > 0
         assert height > 0
 
-        result *= solve_grid(grid, width, height)
+        for y = 0; y < height; y++:
+            puts(grid[y])
+
+        #result *= solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
+        solve_grid(grid, width, height)
 
     # For whatever reason, AoC puzzle doesn't mention the result, but describes
     # that you need to do 21*16*34 to get it.
