@@ -10,33 +10,37 @@ import "../utils.jou"
 global input = embed_text_file("input.txt")
 
 
+# TODO(Jou): these are much faster than libc llmin and llmax
+def min64(a: int64, b: int64) -> int64:
+    return a if a < b else b
+def max64(a: int64, b: int64) -> int64:
+    return a if a > b else b
+
+
 class Range:
     min: int64
     max: int64
-
-    # During the processing, input x has turned into a*x + b.
-    a: int64
-    b: int64
 
     def is_empty(self) -> bool:
         return self.min > self.max
 
     def clip(self, min_value: int64, max_value: int64) -> None:
-        self.min = llmax(self.min, min_value)
-        self.max = llmin(self.max, max_value)
+        self.min = max64(self.min, min_value)
+        self.max = min64(self.max, max_value)
 
     def add(self, value: int64) -> None:
         self.min += value
         self.max += value
-        self.b += value
 
     def negate(self) -> None:
         memswap(&self.min, &self.max, sizeof(self.min))
         self.min *= -1
         self.max *= -1
-        # -(a*x + b) = (-a)*x + (-b)
-        self.a *= -1
-        self.b *= -1
+
+    def almost_overlaps(self, other: Range) -> bool:
+        intersection = Range{min = max64(self.min, other.min), max = min64(self.max, other.max)}
+        return (not intersection.is_empty()) or self.max+1 == other.min or other.max+1 == self.min
+            
 
 
 def main() -> int:
@@ -46,26 +50,16 @@ def main() -> int:
 
     lines: byte*[200]
     nlines = 0
-    p = &input[0]
-    while *p != '\0':
+    input_ptr = &input[0]
+    while *input_ptr != '\0':
         assert nlines < array_count(lines)
-        lines[nlines++] = take_line(&p)
-
-    # Find out how much each line can affect the value
-    deltas: int64[200]
-    assert array_count(lines) == array_count(deltas)
-    for lineno = 0; lineno < nlines; lineno++:
-        delta: int64
-        ret = sscanf(lines[lineno], "acc = acc + %lld", &delta)
-        if ret != 1:
-            ret = sscanf(lines[lineno], "acc = %lld", &delta)
-        assert ret == 1
-        deltas[lineno] = llabs(delta)
+        lines[nlines++] = take_line(&input_ptr)
 
     ranges = List[Range]{}
-    ranges.append(Range{min = -big_numba, max = big_numba, a = 1})
+    ranges.append(Range{min = 2026, max = 2026})
 
-    for lineno = 0; lineno < nlines; lineno++:
+    # Go backwards, figure out how we could have gotten each value
+    for lineno = nlines - 1; lineno >= 0; lineno--:
         printf("Line %d/%d\n", lineno+1, nlines)
         fflush(get_stdout())
 
@@ -75,72 +69,87 @@ def main() -> int:
         match sscanf(lines[lineno], "acc = acc + %lld if acc %c %lld", &value, &c, &cond_value):
             case 1:
                 # acc += value
-                for rp = ranges.ptr; rp < ranges.end(); rp++:
-                    rp.add(value)
+                for p = ranges.ptr; p < ranges.end(); p++:
+                    p.add(-value)
             case 3:
                 match c:
                     case '<':
                         # acc += value if acc < cond_value
                         for i = ranges.len - 1; i >= 0; i--:
-                            # If acc < cond_value, we get acc + value
-                            r = ranges.ptr[i]
-                            r.clip(-big_numba, cond_value - 1)
-                            r.add(value)
-                            ranges.append(r)
+                            # If acc was less than cond_value, it could have turned into acc + value.
+                            orig = ranges.ptr[i]
+                            orig.add(-value)
+                            orig.clip(-big_numba, cond_value - 1)
+                            ranges.append(orig)
 
-                            # If acc >= cond_value, it stays the same
+                            # Or acc could have stayed the same if it was already >=cond_value
                             ranges.ptr[i].clip(cond_value, big_numba)
                     case '>':
                         # acc += value if acc > cond_value
                         for i = ranges.len - 1; i >= 0; i--:
-                            r = ranges.ptr[i]
-                            r.clip(cond_value + 1, big_numba)
-                            r.add(value)
-                            ranges.append(r)
+                            orig = ranges.ptr[i]
+                            orig.add(-value)
+                            orig.clip(cond_value + 1, big_numba)
+                            ranges.append(orig)
                             ranges.ptr[i].clip(-big_numba, cond_value)
 
         match sscanf(lines[lineno], "acc = %lld - acc if acc %c %lld", &value, &c, &cond_value):
             case 1:
                 # acc = value - acc
-                for rp = ranges.ptr; rp < ranges.end(); rp++:
-                    rp.negate()
-                    rp.add(value)
+                for p = ranges.ptr; p < ranges.end(); p++:
+                    p.negate()
+                    p.add(value)
             case 3:
                 match c:
                     case '<':
                         # acc = value - acc if acc < cond_value
                         for i = ranges.len - 1; i >= 0; i--:
-                            r = ranges.ptr[i]
-                            r.clip(-big_numba, cond_value - 1)
-                            r.negate()
-                            r.add(value)
-                            ranges.append(r)
+                            orig = ranges.ptr[i]
+                            orig.add(-value)   # value-acc to -acc
+                            orig.negate()      # -acc to acc
+                            orig.clip(-big_numba, cond_value - 1)
+                            ranges.append(orig)
                             ranges.ptr[i].clip(cond_value, big_numba)
                     case '>':
                         # acc = value - acc if acc > cond_value
                         for i = ranges.len - 1; i >= 0; i--:
-                            r = ranges.ptr[i]
-                            r.clip(cond_value + 1, big_numba)
-                            r.negate()
-                            r.add(value)
-                            ranges.append(r)
+                            orig = ranges.ptr[i]
+                            orig.add(-value)   # value-acc to -acc
+                            orig.negate()      # -acc to acc
+                            orig.clip(cond_value + 1, big_numba)
+                            ranges.append(orig)
                             ranges.ptr[i].clip(-big_numba, cond_value)
 
-        # Clip ranges with deltas
-        remaining_delta: int64 = 0
-        for i = lineno + 1; i < nlines; i++:
-            remaining_delta += deltas[i]
-        for rp = ranges.ptr; rp < ranges.end(); rp++:
-            rp.clip(2026 - remaining_delta, 2026 + remaining_delta)
+        printf("%zd ranges ", ranges.len)
+        fflush(get_stdout())
 
         # Prune empty ranges
         for i = ranges.len - 1; i >= 0; i--:
             ranges.ptr[i].clip(-big_numba, big_numba)
             if ranges.ptr[i].is_empty():
                 ranges.ptr[i] = ranges.pop()
-
-        printf("--> %zd ranges. remaining delta = %lld\n", ranges.len, remaining_delta)
+        printf("--> %zd ranges ", ranges.len)
         fflush(get_stdout())
+
+        # Combine ranges. AoC input is nice enough that they do combine nicely.
+        # These loops behave correctly as the list shrinks.
+        for i1 = ranges.len - 1; i1 >= 0; i1--:
+            for i2 = ranges.len - 1; i2 > i1; i2--:
+                if ranges.ptr[i1].almost_overlaps(ranges.ptr[i2]):
+                    ranges.ptr[i1] = Range{
+                        min = min64(ranges.ptr[i1].min, ranges.ptr[i2].min),
+                        max = max64(ranges.ptr[i1].max, ranges.ptr[i2].max),
+                    }
+                    ranges.ptr[i2] = ranges.pop()
+
+        printf("--> %zd ranges\n", ranges.len)
+        fflush(get_stdout())
+
+    result: int64 = 0
+    for p = ranges.ptr; p < ranges.end(); p++:
+        assert not p.is_empty()
+        result += p.max - p.min + 1
+    printf("%lld\n", result)  # Output: 40
 
     free(ranges.ptr)  # satisfy valgrind
     return 0
