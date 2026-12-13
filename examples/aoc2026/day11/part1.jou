@@ -1,0 +1,27 @@
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput.txt")
+
+
+def main() -> int:
+    acc: int64 = 2026
+
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+
+        value, cond_value: int64
+        c: byte
+
+        ret = sscanf(line, "acc = acc + %lld if acc %c %lld", &value, &c, &cond_value)
+        if ret == 1 or (ret == 3 and c == '<' and acc < cond_value) or (ret == 3 and c == '>' and acc > cond_value):
+            acc += value
+
+        ret = sscanf(line, "acc = %lld - acc if acc %c %lld", &value, &c, &cond_value)
+        if ret == 1 or (ret == 3 and c == '<' and acc < cond_value) or (ret == 3 and c == '>' and acc > cond_value):
+            acc = value - acc
+
+    printf("%lld\n", acc)  # Output: 3545
+    return 0
