@@ -5,6 +5,7 @@ import "stdlib/mem.jou"
 import "stdlib/assert.jou"
 import "stdlib/math.jou"
 import "stdlib/str.jou"
+import "stdlib/sort.jou"
 import "../utils.jou"
 
 global input = embed_text_file("input.txt")
@@ -13,10 +14,6 @@ global input = embed_text_file("input.txt")
 class Range:
     min: int64
     max: int64
-
-    # During the processing, input x has turned into a*x + b.
-    a: int64
-    b: int64
 
     def is_empty(self) -> bool:
         return self.min > self.max
@@ -28,44 +25,30 @@ class Range:
     def add(self, value: int64) -> None:
         self.min += value
         self.max += value
-        self.b += value
 
     def negate(self) -> None:
         memswap(&self.min, &self.max, sizeof(self.min))
         self.min *= -1
         self.max *= -1
-        # -(a*x + b) = (-a)*x + (-b)
-        self.a *= -1
-        self.b *= -1
 
 
 def main() -> int:
     # The biggest number in my input is 15 digits long.
     # I don't want to use INT64_MAX because it overflows easily
-    big_numba: int64 = 10_000_000_000_000_000
+    #big_numba: int64 = 10_000_000_000_000_000
 
     lines: byte*[200]
     nlines = 0
-    p = &input[0]
-    while *p != '\0':
+    input_ptr = &input[0]
+    while *input_ptr != '\0':
         assert nlines < array_count(lines)
-        lines[nlines++] = take_line(&p)
+        lines[nlines++] = take_line(&input_ptr)
 
-    # Find out how much each line can affect the value
-    deltas: int64[200]
-    assert array_count(lines) == array_count(deltas)
-    for lineno = 0; lineno < nlines; lineno++:
-        delta: int64
-        ret = sscanf(lines[lineno], "acc = acc + %lld", &delta)
-        if ret != 1:
-            ret = sscanf(lines[lineno], "acc = %lld", &delta)
-        assert ret == 1
-        deltas[lineno] = llabs(delta)
+    states = List[int64]{}
+    states.append(2026)
 
-    ranges = List[Range]{}
-    ranges.append(Range{min = -big_numba, max = big_numba, a = 1})
-
-    for lineno = 0; lineno < nlines; lineno++:
+    # Go backwards, figure out how we could have gotten each value
+    for lineno = nlines - 1; lineno >= 0; lineno--:
         printf("Line %d/%d\n", lineno+1, nlines)
         fflush(get_stdout())
 
@@ -75,72 +58,69 @@ def main() -> int:
         match sscanf(lines[lineno], "acc = acc + %lld if acc %c %lld", &value, &c, &cond_value):
             case 1:
                 # acc += value
-                for rp = ranges.ptr; rp < ranges.end(); rp++:
-                    rp.add(value)
+                for p = states.ptr; p < states.end(); p++:
+                    *p -= value
             case 3:
                 match c:
                     case '<':
                         # acc += value if acc < cond_value
-                        for i = ranges.len - 1; i >= 0; i--:
-                            # If acc < cond_value, we get acc + value
-                            r = ranges.ptr[i]
-                            r.clip(-big_numba, cond_value - 1)
-                            r.add(value)
-                            ranges.append(r)
+                        for i = states.len - 1; i >= 0; i--:
+                            # If acc was less than cond_value, we could have gotten acc + value
+                            orig = states.ptr[i] - value
+                            if orig < cond_value:
+                                states.append(orig)
 
-                            # If acc >= cond_value, it stays the same
-                            ranges.ptr[i].clip(cond_value, big_numba)
+                            # Or acc could stay the same, but must be >= cond_value
+                            if states.ptr[i] < cond_value:
+                                states.ptr[i] = states.pop()
                     case '>':
                         # acc += value if acc > cond_value
-                        for i = ranges.len - 1; i >= 0; i--:
-                            r = ranges.ptr[i]
-                            r.clip(cond_value + 1, big_numba)
-                            r.add(value)
-                            ranges.append(r)
-                            ranges.ptr[i].clip(-big_numba, cond_value)
+                        for i = states.len - 1; i >= 0; i--:
+                            orig = states.ptr[i] - value
+                            if orig > cond_value:
+                                states.append(orig)
+                            if states.ptr[i] > cond_value:
+                                states.ptr[i] = states.pop()
 
         match sscanf(lines[lineno], "acc = %lld - acc if acc %c %lld", &value, &c, &cond_value):
             case 1:
                 # acc = value - acc
-                for rp = ranges.ptr; rp < ranges.end(); rp++:
-                    rp.negate()
-                    rp.add(value)
+                for p = states.ptr; p < states.end(); p++:
+                    *p = value - *p
             case 3:
                 match c:
                     case '<':
                         # acc = value - acc if acc < cond_value
-                        for i = ranges.len - 1; i >= 0; i--:
-                            r = ranges.ptr[i]
-                            r.clip(-big_numba, cond_value - 1)
-                            r.negate()
-                            r.add(value)
-                            ranges.append(r)
-                            ranges.ptr[i].clip(cond_value, big_numba)
+                        for i = states.len - 1; i >= 0; i--:
+                            orig = value - states.ptr[i]
+                            if orig < cond_value:
+                                states.append(orig)
+                            if states.ptr[i] < cond_value:
+                                states.ptr[i] = states.pop()
                     case '>':
                         # acc = value - acc if acc > cond_value
-                        for i = ranges.len - 1; i >= 0; i--:
-                            r = ranges.ptr[i]
-                            r.clip(cond_value + 1, big_numba)
-                            r.negate()
-                            r.add(value)
-                            ranges.append(r)
-                            ranges.ptr[i].clip(-big_numba, cond_value)
+                        for i = states.len - 1; i >= 0; i--:
+                            orig = value - states.ptr[i]
+                            if orig > cond_value:
+                                states.append(orig)
+                            if states.ptr[i] > cond_value:
+                                states.ptr[i] = states.pop()
 
-        # Clip ranges with deltas
-        remaining_delta: int64 = 0
-        for i = lineno + 1; i < nlines; i++:
-            remaining_delta += deltas[i]
-        for rp = ranges.ptr; rp < ranges.end(); rp++:
-            rp.clip(2026 - remaining_delta, 2026 + remaining_delta)
+#        printf("sort %zd...\n", states.len)
+#        fflush(get_stdout())
+#        sort_int64(states.ptr, states.len)
+#
+#        # TODO: there seems to be no duplicates ever. Is there a reason for that?
+#        printf("dedup...\n")
+#        fflush(get_stdout())
+#        new_len: intnative = 0
+#        for p = states.ptr; p < states.end(); p++:
+#            if p == states.ptr or *p != p[-1]:
+#                states.ptr[new_len++] = *p
+#        states.len = new_len
 
-        # Prune empty ranges
-        for i = ranges.len - 1; i >= 0; i--:
-            ranges.ptr[i].clip(-big_numba, big_numba)
-            if ranges.ptr[i].is_empty():
-                ranges.ptr[i] = ranges.pop()
-
-        printf("--> %zd ranges. remaining delta = %lld\n", ranges.len, remaining_delta)
+        printf("--> %zd states\n", states.len)
         fflush(get_stdout())
 
-    free(ranges.ptr)  # satisfy valgrind
+    free(states.ptr)  # satisfy valgrind
     return 0
