@@ -1,13 +1,10 @@
 import "stdlib/io.jou"
-import "stdlib/intnative.jou"
-import "stdlib/list.jou"
-import "stdlib/mem.jou"
+import "stdlib/limits.jou"
 import "stdlib/assert.jou"
-import "stdlib/math.jou"
 import "stdlib/str.jou"
 import "../utils.jou"
 
-global input = embed_text_file("input.txt")
+global input = embed_text_file("sampleinput.txt")
 
 
 # TODO(Jou): these are much faster than libc llmin and llmax
@@ -17,37 +14,23 @@ def max64(a: int64, b: int64) -> int64:
     return a if a > b else b
 
 
-class Range:
-    min: int64
-    max: int64
+def intersect(a: int64[2], b: int64[2]) -> int64[2]:
+    return [max64(a[0], b[0]), min64(a[1], b[1])]
 
-    def is_empty(self) -> bool:
-        return self.min > self.max
+def merge(a: int64[2], b: int64[2]) -> int64[2]:
+    return [min64(a[0], b[0]), max64(a[1], b[1])]
 
-    def clip(self, min_value: int64, max_value: int64) -> None:
-        self.min = max64(self.min, min_value)
-        self.max = min64(self.max, max_value)
+def can_merge(a: int64[2], b: int64[2]) -> bool:
+    both = intersect(a, b)
+    return both[0] <= both[1] or a[1] + 1 == b[0] or b[1] + 1 == a[0]
 
-    def add(self, value: int64) -> None:
-        self.min += value
-        self.max += value
 
-    def negate(self) -> None:
-        memswap(&self.min, &self.max, sizeof(self.min))
-        self.min *= -1
-        self.max *= -1
-
-    def almost_overlaps(self, other: Range) -> bool:
-        intersection = Range{min = max64(self.min, other.min), max = min64(self.max, other.max)}
-        return (not intersection.is_empty()) or self.max+1 == other.min or other.max+1 == self.min
-            
+# too big for stack. Actual input uses 132448 ranges.
+# Range [a, b] represents numbers a, a+1, a+2, ..., b (inclusive)
+global ranges: int64[2][200_000]
 
 
 def main() -> int:
-    # The biggest number in my input is 15 digits long.
-    # I don't want to use INT64_MAX because it overflows easily
-    big_numba: int64 = 10_000_000_000_000_000
-
     lines: byte*[200]
     nlines = 0
     input_ptr = &input[0]
@@ -55,12 +38,24 @@ def main() -> int:
         assert nlines < array_count(lines)
         lines[nlines++] = take_line(&input_ptr)
 
-    ranges = List[Range]{}
-    ranges.append(Range{min = 2026, max = 2026})
+    nranges = 0
+    ranges[nranges++] = [2026, 2026]
 
     # Go backwards, figure out how we could have gotten each value
     for lineno = nlines - 1; lineno >= 0; lineno--:
-        printf("Line %d/%d\n", lineno+1, nlines)
+        # Output: Line 12/12... 1 ranges
+        # Output: Line 11/12... 1 ranges
+        # Output: Line 10/12... 1 ranges
+        # Output: Line 9/12... 2 ranges
+        # Output: Line 8/12... 2 ranges
+        # Output: Line 7/12... 4 ranges
+        # Output: Line 6/12... 4 ranges
+        # Output: Line 5/12... 5 ranges
+        # Output: Line 4/12... 5 ranges
+        # Output: Line 3/12... 10 ranges
+        # Output: Line 2/12... 10 ranges
+        # Output: Line 1/12... 19 ranges
+        printf("Line %d/%d... ", lineno+1, nlines)
         fflush(get_stdout())
 
         value, cond_value: int64
@@ -69,87 +64,62 @@ def main() -> int:
         match sscanf(lines[lineno], "acc = acc + %lld if acc %c %lld", &value, &c, &cond_value):
             case 1:
                 # acc += value
-                for p = ranges.ptr; p < ranges.end(); p++:
-                    p.add(-value)
+                for p = &ranges[0]; p < &ranges[nranges]; p++:
+                    *p -= [value, value]
             case 3:
+                assert 2*nranges < array_count(ranges)
                 match c:
                     case '<':
                         # acc += value if acc < cond_value
-                        for i = ranges.len - 1; i >= 0; i--:
+                        for i = nranges - 1; i >= 0; i--:
                             # If acc was less than cond_value, it could have turned into acc + value.
-                            orig = ranges.ptr[i]
-                            orig.add(-value)
-                            orig.clip(-big_numba, cond_value - 1)
-                            ranges.append(orig)
+                            ranges[nranges++] = intersect(ranges[i] - [value, value], [INT64_MIN, cond_value - 1])
 
                             # Or acc could have stayed the same if it was already >=cond_value
-                            ranges.ptr[i].clip(cond_value, big_numba)
+                            ranges[i] = intersect(ranges[i], [cond_value, INT64_MAX])
                     case '>':
                         # acc += value if acc > cond_value
-                        for i = ranges.len - 1; i >= 0; i--:
-                            orig = ranges.ptr[i]
-                            orig.add(-value)
-                            orig.clip(cond_value + 1, big_numba)
-                            ranges.append(orig)
-                            ranges.ptr[i].clip(-big_numba, cond_value)
+                        for i = nranges - 1; i >= 0; i--:
+                            ranges[nranges++] = intersect(ranges[i] - [value, value], [cond_value + 1, INT64_MAX])
+                            ranges[i] = intersect(ranges[i], [INT64_MIN, cond_value])
 
         match sscanf(lines[lineno], "acc = %lld - acc if acc %c %lld", &value, &c, &cond_value):
             case 1:
                 # acc = value - acc
-                for p = ranges.ptr; p < ranges.end(); p++:
-                    p.negate()
-                    p.add(value)
+                for p = &ranges[0]; p < &ranges[nranges]; p++:
+                    *p = [value - (*p)[1], value - (*p)[0]]
             case 3:
+                assert 2*nranges < array_count(ranges)
                 match c:
                     case '<':
                         # acc = value - acc if acc < cond_value
-                        for i = ranges.len - 1; i >= 0; i--:
-                            orig = ranges.ptr[i]
-                            orig.add(-value)   # value-acc to -acc
-                            orig.negate()      # -acc to acc
-                            orig.clip(-big_numba, cond_value - 1)
-                            ranges.append(orig)
-                            ranges.ptr[i].clip(cond_value, big_numba)
+                        for i = nranges - 1; i >= 0; i--:
+                            ranges[nranges++] = intersect([value - ranges[i][1], value - ranges[i][0]], [INT64_MIN, cond_value - 1])
+                            ranges[i] = intersect(ranges[i], [cond_value, INT64_MAX])
                     case '>':
                         # acc = value - acc if acc > cond_value
-                        for i = ranges.len - 1; i >= 0; i--:
-                            orig = ranges.ptr[i]
-                            orig.add(-value)   # value-acc to -acc
-                            orig.negate()      # -acc to acc
-                            orig.clip(cond_value + 1, big_numba)
-                            ranges.append(orig)
-                            ranges.ptr[i].clip(-big_numba, cond_value)
+                        for i = nranges - 1; i >= 0; i--:
+                            ranges[nranges++] = intersect([value - ranges[i][1], value - ranges[i][0]], [cond_value + 1, INT64_MAX])
+                            ranges[i] = intersect(ranges[i], [INT64_MIN, cond_value])
 
-        printf("%zd ranges ", ranges.len)
-        fflush(get_stdout())
+        # Delete empty ranges
+        for i = nranges - 1; i >= 0; i--:
+            if ranges[i][0] > ranges[i][1]:
+                ranges[i] = ranges[--nranges]
 
-        # Prune empty ranges
-        for i = ranges.len - 1; i >= 0; i--:
-            ranges.ptr[i].clip(-big_numba, big_numba)
-            if ranges.ptr[i].is_empty():
-                ranges.ptr[i] = ranges.pop()
-        printf("--> %zd ranges ", ranges.len)
-        fflush(get_stdout())
-
-        # Combine ranges. AoC input is nice enough that they do combine nicely.
+        # Combine ranges. AoC input is nice enough that they can often be combined.
         # These loops behave correctly as the list shrinks.
-        for i1 = ranges.len - 1; i1 >= 0; i1--:
-            for i2 = ranges.len - 1; i2 > i1; i2--:
-                if ranges.ptr[i1].almost_overlaps(ranges.ptr[i2]):
-                    ranges.ptr[i1] = Range{
-                        min = min64(ranges.ptr[i1].min, ranges.ptr[i2].min),
-                        max = max64(ranges.ptr[i1].max, ranges.ptr[i2].max),
-                    }
-                    ranges.ptr[i2] = ranges.pop()
+        for r1 = &ranges[nranges - 1]; r1 >= &ranges[0]; r1--:
+            for r2 = &ranges[nranges - 1]; r2 > r1; r2--:
+                if can_merge(*r1, *r2):
+                    *r1 = merge(*r1, *r2)
+                    *r2 = ranges[--nranges]
 
-        printf("--> %zd ranges\n", ranges.len)
-        fflush(get_stdout())
+        printf("%zd ranges\n", nranges)
 
     result: int64 = 0
-    for p = ranges.ptr; p < ranges.end(); p++:
-        assert not p.is_empty()
-        result += p.max - p.min + 1
+    for p = &ranges[0]; p < &ranges[nranges]; p++:
+        result += (*p)[1] - (*p)[0] + 1
     printf("%lld\n", result)  # Output: 40
 
-    free(ranges.ptr)  # satisfy valgrind
     return 0
