@@ -44,20 +44,35 @@ def main() -> int:
     # I don't want to use INT64_MAX because it overflows easily
     big_numba: int64 = 10_000_000_000_000_000
 
+    lines: byte*[200]
+    nlines = 0
+    p = &input[0]
+    while *p != '\0':
+        assert nlines < array_count(lines)
+        lines[nlines++] = take_line(&p)
+
+    # Find out how much each line can affect the value
+    deltas: int64[200]
+    assert array_count(lines) == array_count(deltas)
+    for lineno = 0; lineno < nlines; lineno++:
+        delta: int64
+        ret = sscanf(lines[lineno], "acc = acc + %lld", &delta)
+        if ret != 1:
+            ret = sscanf(lines[lineno], "acc = %lld", &delta)
+        assert ret == 1
+        deltas[lineno] = llabs(delta)
+
     ranges = List[Range]{}
     ranges.append(Range{min = -big_numba, max = big_numba, a = 1})
 
-    lineno = 0
-    p = &input[0]
-    while *p != '\0':
-        line = take_line(&p)
-        printf("Line %d\n", ++lineno)
+    for lineno = 0; lineno < nlines; lineno++:
+        printf("Line %d/%d\n", lineno+1, nlines)
         fflush(get_stdout())
 
         value, cond_value: int64
         c: byte
 
-        match sscanf(line, "acc = acc + %lld if acc %c %lld", &value, &c, &cond_value):
+        match sscanf(lines[lineno], "acc = acc + %lld if acc %c %lld", &value, &c, &cond_value):
             case 1:
                 # acc += value
                 for rp = ranges.ptr; rp < ranges.end(); rp++:
@@ -84,7 +99,7 @@ def main() -> int:
                             ranges.append(r)
                             ranges.ptr[i].clip(-big_numba, cond_value)
 
-        match sscanf(line, "acc = %lld - acc if acc %c %lld", &value, &c, &cond_value):
+        match sscanf(lines[lineno], "acc = %lld - acc if acc %c %lld", &value, &c, &cond_value):
             case 1:
                 # acc = value - acc
                 for rp = ranges.ptr; rp < ranges.end(); rp++:
@@ -111,21 +126,21 @@ def main() -> int:
                             ranges.append(r)
                             ranges.ptr[i].clip(-big_numba, cond_value)
 
+        # Clip ranges with deltas
+        remaining_delta: int64 = 0
+        for i = lineno + 1; i < nlines; i++:
+            remaining_delta += deltas[i]
+        for rp = ranges.ptr; rp < ranges.end(); rp++:
+            rp.clip(2026 - remaining_delta, 2026 + remaining_delta)
+
         # Prune empty ranges
         for i = ranges.len - 1; i >= 0; i--:
             ranges.ptr[i].clip(-big_numba, big_numba)
             if ranges.ptr[i].is_empty():
                 ranges.ptr[i] = ranges.pop()
 
-    printf("%zd ranges at end\n", ranges.len)
-    n = 0
-    for rp = ranges.ptr; rp < ranges.end(); rp++:
-        if rp.min <= 2026 and 2026 <= rp.max:
-            # Solve x from a*x + b = 2026
-            assert rp.a * rp.a == 1
-            x = rp.a*(2026 - rp.b)
-            n++
-    printf("%d\n", n)  # Output: 40
+        printf("--> %zd ranges. remaining delta = %lld\n", ranges.len, remaining_delta)
+        fflush(get_stdout())
 
     free(ranges.ptr)  # satisfy valgrind
     return 0
