@@ -1,4 +1,5 @@
 import "stdlib/math.jou"
+import "stdlib/sort.jou"
 import "stdlib/assert.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
@@ -13,15 +14,71 @@ global input = embed_text_file("sampleinput.txt")
 
 const MAX_SIZE: int = 19  # the size in my actual input
 
-# ~20kB on 64-bit, fits fine on stack
-global templates: byte*[MAX_SIZE][128]
-
 
 class Edge:
-    # It should never matter which is node1 and which is node2.
+    # Edges should be symmetrical: if there's edge from A to B, there's also edge B to A.
     node1: int64[2]
     node2: int64[2]
     weight: int64
+
+
+def eq(a: int64[2], b: int64[2]) -> bool:
+    return a[0] == b[0] and a[1] == b[1]
+
+
+def iter_edges_by_node1(graph: List[Edge], node1: int64[2], e: Edge**) -> bool:
+    if *e == NULL:
+        *e = graph.ptr
+    else:
+        ++*e
+
+    for ; *e < graph.end(); ++*e:
+        if eq((*e).node1, node1):
+            return True
+    return False
+
+
+def find3(triples: List[int64[3]], first2: int64[2]) -> int64*:
+    for t = triples.ptr; t < triples.end(); t++:
+        if (*t)[0] == first2[0] and (*t)[1] == first2[1]:
+            return &(*t)[2]
+    return NULL
+
+
+def distance(graph: List[Edge], source: int64[2], target: int64[2]) -> int64:
+    # Dijkstra's algorithm
+    distances = List[int64[3]]{}  # [x, y, distance]. TODO: hash map?
+    todo = List[int64[2]]{}
+
+    distances.append([source[0], source[1], 0])
+    todo.append(source)
+
+    while todo.len > 0:
+        node = todo.pop()
+        dist = *find3(distances, node)
+
+        if eq(node, target):
+            free(distances.ptr)
+            free(todo.ptr)
+            return dist
+
+        e: Edge* = NULL
+        while iter_edges_by_node1(graph, node, &e):
+            found = find3(distances, e.node2)
+            if found == NULL:
+                # Add new edge to reach the neighbor. Visit it soon to
+                # discover paths through it.
+                distances.append([e.node2[0], e.node2[1], dist + e.weight])
+                todo.append(e.node2)
+            elif dist + e.weight < *found:
+                # Update existing edge to reach node2 faster. Revisit soon to
+                # improve existing paths.
+                *found = dist + e.weight
+                todo.append(e.node2)
+
+    free(distances.ptr)
+    free(todo.ptr)
+    return -1
 
 
 def maze_to_graph(maze: byte**, size: int) -> List[Edge]:
@@ -29,42 +86,76 @@ def maze_to_graph(maze: byte**, size: int) -> List[Edge]:
     for y = 0; y < size; y++:
         for x = 0; x < size; x++:
             if starts_with(&maze[y][x], ".."):
-                result.append(Edge{node1 = [x, y], node2 = [x+1, y]})
+                result.append(Edge{node1 = [x, y], node2 = [x+1, y], weight=1})
+                result.append(Edge{node1 = [x+1, y], node2 = [x, y], weight=1})
             if maze[y][x] == '.' and y+1 < size and maze[y+1][x] == '.':
-                result.append(Edge{node1 = [x, y], node2 = [x, y+1]})
+                result.append(Edge{node1 = [x, y], node2 = [x, y+1], weight=1})
+                result.append(Edge{node1 = [x, y+1], node2 = [x, y], weight=1})
     return result
 
 
-def distance(graph: List[Edge], node1: int64[2], node2: int64[2]) -> int64:
-    distances = List[uint64[3]]{}  # [x, y, distance]. TODO: hash map?
-    todo = List[uint64[2]]{}
+global temp_graph: List[Edge]
+global temp_points: List[int64[2]]
 
-    distances.append([node1[0], node1[1], 0])
-    todo.append(node1)
 
-    while todo.len > 0:
-        node_and_dist = todo.pop()
+def compare_points(a: int64[2]*, b: int64[2]*) -> int:
+    return memcmp(a, b, sizeof(*a))
 
-        dx_array = [1, 0, -1, 0]
-        dy_array = [0, 1, 0, -1]
-        for i = 0; i < 4; i++:
-            neighbor = [node_and_dist[0], node_and_dist[1]] + dx_dy[i]
+
+def just_the_edges(graph: List[Edge]*, size: int) -> None:
+    temp_graph.len = 0
+    temp_points.len = 0
+
+    for e = graph.ptr; e < graph.end(); e++:
+        if e.node1[0] == 0 or e.node1[0] == size-1 or e.node1[1] == 0 or e.node1[1] == size-1:
+            temp_points.append(e.node1)
+
+    # Get rid of duplicates
+    Sorter[int64[2]]{}.sort(temp_points.ptr, temp_points.len, compare_points)
+    n = 0
+    for p = temp_points.ptr; p < temp_points.end(); p++:
+        if p == temp_points.ptr or not eq(p[-1], *p):
+            temp_points.ptr[n++] = *p
+
+    for i = 0; i < n; i++:
+        for k = 0; k < n; k++:
+            if i != k:
+                d = distance(*graph, temp_points.ptr[i], temp_points.ptr[k])
+                if d != -1:
+                    temp_graph.append(Edge{node1 = temp_points.ptr[i], node2 = temp_points.ptr[k], weight = d})
+
+    # This is easier than moving the list contents over
+    memswap(graph, &temp_graph, sizeof(temp_graph))
+
+
+global templates: byte*[MAX_SIZE][128]
+
+# Usage: graphs[letter][nsubs]
+global graphs: List[Edge][9][128]
+global graphs_ready: bool[9][128]
+
+
+def get_graph(letter: byte, nsubs: int, size: int) -> List[Edge]*:
+    assert 0 <= letter and letter < array_count(graphs)
+    assert 0 <= nsubs and nsubs < array_count(graphs[0])
+
+    if graphs_ready[letter][nsubs]:
+        return graphs[letter][nsubs]
+
+    # Size multiplies at every substitution
+    old_expanded_size: int64 = size
+    for i = 0; i < nsubs-1; i++:
+        old_expanded_size *= size
+    new_expanded_size = old_expanded_size * size
+
+    result = List[Edge]{}
+    for y = 0; y < size; y++:
+        for x = 0; x < size; x++:
+            prev_g = get_graph(nsubs-1, templates[letter][y][x], size-1)
             
-            if 0 <= neighbor[0] and neighbor[0] < size and 
-            dx = dx_array[i]
-            
-        for dx = -1; dx <= 1; dx++:
-            for dy <= -1; dy <= 1; dy++:
-                if dx == 0 or dy == 0
-
-    free(distances.ptr)
-    free(todo.ptr)
 
 
 def main() -> int:
-    graphs: List[Edge][128]
-    memset(graphs, 0, sizeof(graphs))
-
     size = -1
 
     p = &input[0]
@@ -93,14 +184,19 @@ def main() -> int:
         for y = 0; y < size; y++:
             maze[y] = take_line(&p)
             assert strlen(maze[y]) == size
-        graphs[room_letter] = maze_to_graph(maze, size)
+        graphs[0][room_letter] = maze_to_graph(maze, size)
 
-        for e = graphs[room_letter].ptr; e < graphs[room_letter].end(); e++:
-            printf("%c edge: (%lld,%lld) --- (%lld,%lld)\n", room_letter, e.node1[0], e.node1[1], e.node2[0], e.node2[1])
-        printf("\n")
+        just_the_edges(&graphs[0][room_letter], size)
+        graphs_ready[0][room_letter] = True
 
-        # Actual input has more newlines than example
+        # The command-line program I use removed double newlines in example input.
+        # This doesn't care how many newlines there are.
         while *p == '\n':
             p++
 
+    # satisfy valgrind
+    for g = &graphs as List[Edge]*; g < array_end(graphs) as List[Edge]*; g++:
+        free(g.ptr)
+    free(temp_graph.ptr)
+    free(temp_points.ptr)
     return 0
