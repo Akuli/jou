@@ -1,0 +1,106 @@
+import "stdlib/math.jou"
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "stdlib/list.jou"
+import "stdlib/ascii.jou"
+import "stdlib/mem.jou"
+import "../utils.jou"
+
+
+global input = embed_text_file("sampleinput.txt")
+
+
+const MAX_SIZE: int = 19  # the size in my actual input
+
+# ~20kB on 64-bit, fits fine on stack
+global templates: byte*[MAX_SIZE][128]
+
+
+class Edge:
+    # It should never matter which is node1 and which is node2.
+    node1: int64[2]
+    node2: int64[2]
+    weight: int64
+
+
+def maze_to_graph(maze: byte**, size: int) -> List[Edge]:
+    result = List[Edge]{}
+    for y = 0; y < size; y++:
+        for x = 0; x < size; x++:
+            if starts_with(&maze[y][x], ".."):
+                result.append(Edge{node1 = [x, y], node2 = [x+1, y]})
+            if maze[y][x] == '.' and y+1 < size and maze[y+1][x] == '.':
+                result.append(Edge{node1 = [x, y], node2 = [x, y+1]})
+    return result
+
+
+def distance(graph: List[Edge], node1: int64[2], node2: int64[2]) -> int64:
+    distances = List[uint64[3]]{}  # [x, y, distance]. TODO: hash map?
+    todo = List[uint64[2]]{}
+
+    distances.append([node1[0], node1[1], 0])
+    todo.append(node1)
+
+    while todo.len > 0:
+        node_and_dist = todo.pop()
+
+        dx_array = [1, 0, -1, 0]
+        dy_array = [0, 1, 0, -1]
+        for i = 0; i < 4; i++:
+            neighbor = [node_and_dist[0], node_and_dist[1]] + dx_dy[i]
+            
+            if 0 <= neighbor[0] and neighbor[0] < size and 
+            dx = dx_array[i]
+            
+        for dx = -1; dx <= 1; dx++:
+            for dy <= -1; dy <= 1; dy++:
+                if dx == 0 or dy == 0
+
+    free(distances.ptr)
+    free(todo.ptr)
+
+
+def main() -> int:
+    graphs: List[Edge][128]
+    memset(graphs, 0, sizeof(graphs))
+
+    size = -1
+
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+        assert is_ascii_string(line)
+        assert starts_with(line, "Room \"")
+        room_letter = line[6]
+
+        line = take_line(&p)
+        assert line[0] == '\0'
+
+        for y = 0; y < abs(size); y++:
+            line = take_line(&p)
+            if size == -1:
+                size = strlen(line) as int
+                assert size <= MAX_SIZE
+            assert size > 0
+            assert strlen(line) == size
+            templates[room_letter][y] = line
+
+        line = take_line(&p)
+        assert line[0] == '\0'
+
+        maze: byte*[MAX_SIZE]
+        for y = 0; y < size; y++:
+            maze[y] = take_line(&p)
+            assert strlen(maze[y]) == size
+        graphs[room_letter] = maze_to_graph(maze, size)
+
+        for e = graphs[room_letter].ptr; e < graphs[room_letter].end(); e++:
+            printf("%c edge: (%lld,%lld) --- (%lld,%lld)\n", room_letter, e.node1[0], e.node1[1], e.node2[0], e.node2[1])
+        printf("\n")
+
+        # Actual input has more newlines than example
+        while *p == '\n':
+            p++
+
+    return 0
