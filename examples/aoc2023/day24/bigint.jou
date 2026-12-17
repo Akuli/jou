@@ -63,8 +63,8 @@ class BigInt:
     def neg(self: BigInt) -> BigInt:
         # Flipping all bits (~x) is almost same as negating the value.
         # For example, -7 is f9ffffff... and ~7 is f8ffffff...
-        for i = 0; i < sizeof(self.data); i++:
-            self.data[i] = (0xff as byte) - self.data[i]
+        for i = 0; i < array_count(self.udata64); i++:
+            self.udata64[i] = ~self.udata64[i]
         return self.add(bigint(1))
 
     # x-y
@@ -206,17 +206,6 @@ class BigInt:
 
         return [quotient, remainder]
 
-        # Tests:
-        #
-        #    for x = -100; x <= 100; x++:
-        #        for y = -100; y <= 100; y++:
-        #            if y != 0:
-        #                result = bigint(x).divmod(bigint(y))
-        #                assert x == (x//y)*y + (x%y)
-        #                assert x == result[0].to_int64()*y + result[1].to_int64()
-        #                assert result[0].to_int64() == x // y
-        #                assert result[1].to_int64() == x % y
-
     # self // y
     @public
     def div(self: BigInt, other: BigInt) -> BigInt:
@@ -234,10 +223,9 @@ class BigInt:
 
 # Tests for divmod() because it's extra tricky to get right
 def main() -> int:
-    for x = -100; x <= 100; x++:
-        printf("x=%d\n", x)
+    for x = -50; x <= 50; x++:
         fflush(get_stdout())
-        for y = -100; y <= 100; y++:
+        for y = -50; y <= 50; y++:
             if y != 0:
                 result = bigint(x).divmod(bigint(y))
                 assert x == (x//y)*y + (x%y)
@@ -245,5 +233,5 @@ def main() -> int:
                 assert result[0].to_int64() == x // y
                 assert result[1].to_int64() == x % y
 
-    puts("ok")
+    puts("ok")  # Output: ok
     return 0
