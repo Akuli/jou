@@ -1,4 +1,5 @@
 import "stdlib/assert.jou"
+import "stdlib/io.jou"
 import "stdlib/mem.jou"
 
 
@@ -6,25 +7,23 @@ import "stdlib/mem.jou"
 def bigint(value: int64) -> BigInt:
     # assumes little-endian CPU
     result = BigInt{}
-    assert sizeof(value) < sizeof(result.data)
-
     if value < 0:
         memset(&result.data, 0xff, sizeof(result.data))
-    memcpy(&result.data, &value, sizeof(value))
+    result.data64[0] = value
     return result
 
 
 @public
 class BigInt:
-    data: byte[48]  # little endian, last byte includes sign bit
+    union:
+        data: byte[48]  # little endian, last byte includes sign bit
+        data64: int64[6]
 
     @public
     def to_int64(self: BigInt) -> int64:
         # assume that value fits into int64
         # also assume little-endian
-        result: int64
-        memcpy(&result, &self.data, sizeof(result))
-        return result
+        return self.data64[0]
 
     @public
     def add(self: BigInt, other: BigInt) -> BigInt:
@@ -213,3 +212,20 @@ class BigInt:
         pair = self.divmod(other)
         assert pair[1].is_zero()
         return pair[0]
+
+
+# Tests for divmod() because it's extra tricky to get right
+def main() -> int:
+    for x = -100; x <= 100; x++:
+        printf("x=%d\n", x)
+        fflush(get_stdout())
+        for y = -100; y <= 100; y++:
+            if y != 0:
+                result = bigint(x).divmod(bigint(y))
+                assert x == (x//y)*y + (x%y)
+                assert x == result[0].to_int64()*y + result[1].to_int64()
+                assert result[0].to_int64() == x // y
+                assert result[1].to_int64() == x % y
+
+    puts("ok")
+    return 0
