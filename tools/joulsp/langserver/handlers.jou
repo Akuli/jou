@@ -1,4 +1,5 @@
 import "stdlib/str.jou"
+import "stdlib/io.jou"
 import "stdlib/assert.jou"
 import "stdlib/intnative.jou"
 import "stdlib/json.jou"
@@ -188,6 +189,10 @@ def handle_textDocument_didClose(state: LangserverState*, params_json: byte*) ->
     if not file.is_open_in_editor:
         langserver_warning("received textDocument/didClose for a file that was not opened before")
         return
+
+    if state.analyzer_state.debug_prints:
+        fprintf(get_stderr(), "file \"%s\" was closed in editor\n", file.path)
+        fflush(get_stderr())
 
     # Read it from disk next time it's needed
     file.is_open_in_editor = False
