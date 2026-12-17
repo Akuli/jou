@@ -13,14 +13,12 @@ def bigint(value: int64) -> BigInt:
     return result
 
 
-# https://stackoverflow.com/a/6472982
-#
 # I wrote a script that ensured this works with all uint16 values. I trust that
 # the math will continue to be mathing when going 64-bit.
 @inline
 def add_uint64_with_overflow_check(x: uint64, y: uint64, overflow: bool*) -> uint64:
     value = x + y
-    if value < (x | y):
+    if value < x:
         *overflow = True
     return value
 
