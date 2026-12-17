@@ -94,9 +94,10 @@ else
         mv -v tmp/windows_setup_extracted/jou/jou.exe $jou_exe_folder/
         rm -rf tmp/windows_setup_extracted
     else
-        if command -v tar >/dev/null; then
-            # New Windows versions come with BSD tar, and it can extract zips
-            tar xf $filename
+        if command -v "$SYSTEMROOT/System32/tar.exe" >/dev/null; then
+            # New Windows versions come with BSD tar, and it can extract zips.
+            # Git comes with GNU tar, and it does not know about zips.
+            "$SYSTEMROOT/System32/tar.exe" -xf $filename
         else
             # The small zip doesn't need this special-casing, because it
             # doesn't have very many files. That's what powershell struggles
