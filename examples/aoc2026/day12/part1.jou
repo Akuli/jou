@@ -1,5 +1,4 @@
 import "stdlib/math.jou"
-import "stdlib/intnative.jou"
 import "stdlib/sort.jou"
 import "stdlib/assert.jou"
 import "stdlib/io.jou"
@@ -10,7 +9,7 @@ import "stdlib/mem.jou"
 import "../utils.jou"
 
 
-global input = embed_text_file("input.txt")
+global input = embed_text_file("sampleinput.txt")
 
 global the_size: int = -1
 const MAX_SIZE: int = 19  # the size in my actual input
@@ -24,6 +23,19 @@ class Edge:
 
     def print(self) -> None:
         printf("[%lld,%lld] --> [%lld,%lld] weight=%lld\n", self.node1[0], self.node1[1], self.node2[0], self.node2[1], self.weight)
+
+
+def eq(a: int64[2], b: int64[2]) -> bool:
+    return a[0] == b[0] and a[1] == b[1]
+
+def find3(triples: int64[3]*, ntriples: int, first2: int64[2]) -> int64*:
+    for t = &triples[0]; t < &triples[ntriples]; t++:
+        if (*t)[0] == first2[0] and (*t)[1] == first2[1]:
+            return &(*t)[2]
+    return NULL
+
+def compare_points(a: int64[2]*, b: int64[2]*) -> int:
+    return memcmp(a, b, sizeof(*a))
 
 
 class Graph:
@@ -55,37 +67,40 @@ class Graph:
 
     def distance(self, source: int64[2], target: int64[2]) -> int64:
         # Dijkstra's algorithm
-        distances = List[int64[3]]{}  # [x, y, distance]. TODO: hash map?
-        todo = List[int64[2]]{}
 
-        distances.append([source[0], source[1], 0])
-        todo.append(source)
+        distances: int64[3][1000]  # Could be hash map, but fast enough without
+        ndistances = 0
 
-        while todo.len > 0:
-            node = todo.pop()
-            dist = *find3(distances, node)
+        todo: int64[2][100]
+        ntodo = 0
+
+        distances[ndistances++] = [source[0], source[1], 0]
+        todo[ntodo++] = source
+
+        while ntodo > 0:
+            node = todo[--ntodo]
+            dist = *find3(distances, ndistances, node)
 
             if eq(node, target):
-                free(distances.ptr)
-                free(todo.ptr)
                 return dist
 
             e: Edge* = NULL
             while self.iter_edges_by_node1(node, &e):
-                found = find3(distances, e.node2)
+                found = find3(distances, ndistances, e.node2)
                 if found == NULL:
                     # Add new edge to reach the neighbor. Visit it soon to
                     # discover paths through it.
-                    distances.append([e.node2[0], e.node2[1], dist + e.weight])
-                    todo.append(e.node2)
+                    assert ndistances < array_count(distances)
+                    distances[ndistances++] = [e.node2[0], e.node2[1], dist + e.weight]
+                    assert ntodo < array_count(todo)
+                    todo[ntodo++] = e.node2
                 elif dist + e.weight < *found:
                     # Update existing edge to reach node2 faster. Revisit soon to
                     # improve existing paths.
                     *found = dist + e.weight
-                    todo.append(e.node2)
+                    assert ntodo < array_count(todo)
+                    todo[ntodo++] = e.node2
 
-        free(distances.ptr)
-        free(todo.ptr)
         return -1
 
     # Removes edges in the middle, preserves distances along the perimeter of containing square
@@ -93,41 +108,31 @@ class Graph:
         assert self.size > 0
         assert self.size >= the_size
 
-        edge_points = List[int64[2]]{}
-
+        # Find perimeter points
+        points: int64[2][100]
+        npoints = 0
         for e = self.edges.ptr; e < self.edges.end(); e++:
             if e.node1[0] == 0 or e.node1[0] == self.size-1 or e.node1[1] == 0 or e.node1[1] == self.size-1:
-                edge_points.append(e.node1)
+                assert npoints < array_count(points)
+                points[npoints++] = e.node1
 
         # Get rid of duplicates
-        Sorter[int64[2]]{}.sort(edge_points.ptr, edge_points.len, compare_points)
-        n: intnative = 0
-        for p = edge_points.ptr; p < edge_points.end(); p++:
-            if p == edge_points.ptr or not eq(p[-1], *p):
-                edge_points.ptr[n++] = *p
-        edge_points.len = n
+        Sorter[int64[2]]{}.sort(points, npoints, compare_points)
+        old_npoints = npoints
+        npoints = 0
+        for p = &points[0]; p < &points[old_npoints]; p++:
+            if p == &points[0] or not eq(p[-1], *p):
+                points[npoints++] = *p
 
         result = Graph{size = self.size}
-        for i = 0; i < n; i++:
-            for k = 0; k < n; k++:
+        for i = 0; i < npoints; i++:
+            for k = 0; k < npoints; k++:
                 if i != k:
-                    d = self.distance(edge_points.ptr[i], edge_points.ptr[k])
+                    d = self.distance(points[i], points[k])
                     if d != -1:
-                        result.edges.append(Edge{node1 = edge_points.ptr[i], node2 = edge_points.ptr[k], weight = d})
+                        result.edges.append(Edge{node1 = points[i], node2 = points[k], weight = d})
 
-        free(edge_points.ptr)  # TODO: fixed array?
         return result
-
-
-def eq(a: int64[2], b: int64[2]) -> bool:
-    return a[0] == b[0] and a[1] == b[1]
-
-
-def find3(triples: List[int64[3]], first2: int64[2]) -> int64*:
-    for t = triples.ptr; t < triples.end(); t++:
-        if (*t)[0] == first2[0] and (*t)[1] == first2[1]:
-            return &(*t)[2]
-    return NULL
 
 
 def maze_to_graph(maze: byte**) -> Graph:
@@ -142,10 +147,6 @@ def maze_to_graph(maze: byte**) -> Graph:
                 graph.add_simple_edge([x, y], [x, y+1])
 
     return graph
-
-
-def compare_points(a: int64[2]*, b: int64[2]*) -> int:
-    return memcmp(a, b, sizeof(*a))
 
 
 global templates: byte*[MAX_SIZE][128]
