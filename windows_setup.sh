@@ -94,7 +94,16 @@ else
         mv -v tmp/windows_setup_extracted/jou/jou.exe $jou_exe_folder/
         rm -rf tmp/windows_setup_extracted
     else
-        powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive $filename -DestinationPath ."
+        if command -v tar >/dev/null; then
+            # New Windows versions come with BSD tar, and it can extract zips
+            tar xf $filename
+        else
+            # The small zip doesn't need this special-casing, because it
+            # doesn't have very many files. That's what powershell struggles
+            # with, but BSD tar does not.
+            echo "  Warning: Using powershell to extract the zip. This will be very slow (several minutes)."
+            powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive $filename -DestinationPath ."
+        fi
     fi
     rm $filename
 fi
