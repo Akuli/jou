@@ -105,7 +105,10 @@ def handle_textDocument_didOpen(state: LangserverState*, params_json: byte*) -> 
 
     file = find_or_create_analyzer_file(&state.analyzer_state, big_buffer)
     if file.is_open_in_editor:
+        # Buggy editor like porcupine before this bug was fixed in it
         langserver_warning("received textDocument/didOpen for a file that is already open")
+        # Set file content to empty, will update with didChange soon
+        set_analyzer_file_content(&state.analyzer_state, file, Slice[byte]{})
         return
     file.is_open_in_editor = True
 
