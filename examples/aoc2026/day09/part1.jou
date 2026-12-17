@@ -118,7 +118,6 @@ def print_grid_big(grid: uint8[SIZE]*, width: int, height: int) -> None:
             elif grid[y][x] & DOWN == 0 and grid[y][x] & NO_DOWN != 0:
                 printf("     ")
             else:
-                # maybe up
                 printf("  |? ")
         printf("\n")
 
@@ -128,7 +127,7 @@ def print_grid_big(grid: uint8[SIZE]*, width: int, height: int) -> None:
 # TODO(Jou): takes forever to compile if accidentally take grid by value
 def rotate90(grid: uint8[SIZE]*, width: int*, height: int*) -> None:
     grid2: uint8[SIZE][SIZE]
-    memset(grid2, 0, sizeof(grid2))  # 0xaa should point out bugs
+    memset(grid2, 0, sizeof(grid2))
 
     assert *width > 0
     assert *height > 0
@@ -160,7 +159,7 @@ def swapbits(value: uint8*, a: uint8, b: uint8) -> None:
     if had_b:
         *value |= a
 
-def hflip(grid: uint8[SIZE]*, width: int, height: int) -> None:
+def vflip(grid: uint8[SIZE]*, width: int, height: int) -> None:
     a = &grid[0]
     b = &grid[height - 1]
     while a < b:
@@ -181,7 +180,7 @@ def popcount8(n: uint8) -> int:
 
 def main() -> int:
     grid: uint8[SIZE][SIZE]
-    memset(grid, 0, sizeof(grid))  # should point out bugs
+    memset(grid, 0, sizeof(grid))
 
     width = -1
     height = 0
@@ -221,7 +220,7 @@ def main() -> int:
     for i = 0; i < 400; i++:
         rotate90(grid, &width, &height)
         if i % 4 == 0:
-            hflip(grid, width, height)
+            vflip(grid, width, height)
 
         for y = 0; y < height; y++:
             for x = 0; x+1 < width; x++:
