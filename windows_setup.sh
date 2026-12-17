@@ -88,13 +88,29 @@ else
     if [ $small = yes ]; then
         mkdir -vp tmp
         mkdir -vp $jou_exe_folder
-        unzip -q $filename -d tmp/windows_setup_extracted
+        powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive $filename -DestinationPath tmp/windows_setup_extracted"
         mv -v tmp/windows_setup_extracted/jou/mingw64 ./
         mv -v tmp/windows_setup_extracted/jou/*.dll mingw64/bin/  # will be in PATH while developing
         mv -v tmp/windows_setup_extracted/jou/jou.exe $jou_exe_folder/
         rm -rf tmp/windows_setup_extracted
     else
-        unzip -q $filename
+        # Extracting this zip file with powershell is really slow. New Windows
+        # versions come with BSD tar, and it can extract zips.
+        #
+        # Powershell Expand-Archive: 4 minutes in CI
+        # BSD tar: 8 seconds in CI
+        #
+        # This doesn't apply to the small zip because it has less files. Unzipping
+        # with powershell is slow when there are many files inside the zip.
+        #
+        # Git comes with GNU tar, which does not know about zip files, so just
+        # "tar" doesn't work here.
+        if command -v "$SYSTEMROOT/System32/tar.exe" >/dev/null; then
+            "$SYSTEMROOT/System32/tar.exe" -xf $filename
+        else
+            echo "  Warning: Using powershell to extract the zip. This will be very slow (several minutes)."
+            powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive $filename -DestinationPath ."
+        fi
     fi
     rm $filename
 fi
