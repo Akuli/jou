@@ -94,14 +94,20 @@ else
         mv -v tmp/windows_setup_extracted/jou/jou.exe $jou_exe_folder/
         rm -rf tmp/windows_setup_extracted
     else
+        # Extracting this zip file with powershell is really slow. New Windows
+        # versions come with BSD tar, and it can extract zips.
+        #
+        # Powershell Expand-Archive: 4 minutes in CI
+        # BSD tar: 8 seconds in CI
+        #
+        # This doesn't apply to the small zip because it has less files. Unzipping
+        # with powershell is slow when there are many files inside the zip.
+        #
+        # Git comes with GNU tar, which does not know about zip files, so just
+        # "tar" doesn't work here.
         if command -v "$SYSTEMROOT/System32/tar.exe" >/dev/null; then
-            # New Windows versions come with BSD tar, and it can extract zips.
-            # Git comes with GNU tar, and it does not know about zips.
             "$SYSTEMROOT/System32/tar.exe" -xf $filename
         else
-            # The small zip doesn't need this special-casing, because it
-            # doesn't have very many files. That's what powershell struggles
-            # with, but BSD tar does not.
             echo "  Warning: Using powershell to extract the zip. This will be very slow (several minutes)."
             powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive $filename -DestinationPath ."
         fi
