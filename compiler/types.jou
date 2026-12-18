@@ -380,11 +380,26 @@ class TypeInfo:
 
     def free_related_types(self) -> None:
         if self.pointer != NULL:
-            free_type(&self.pointer.type)
+            self.pointer.free()
         for t = self.related_types.ptr; t < self.related_types.end(); t++:
             assert &(*t).type != NULL
-            free_type(&(*t).type)
+            (*t).free()
         free(self.related_types.ptr)
+
+    def free(self) -> None:
+        match self.type.kind:
+            case TypeKind.Class:
+                free(self.type.classdata.generic_params.ptr)
+                free(self.type.classdata.fields.ptr)
+            case TypeKind.Enum:
+                free(self.type.enum_members.ptr)
+            case TypeKind.FuncPtr:
+                free(self.type.func_ptr.argtypes.ptr)
+            case _:
+                pass
+
+        self.free_related_types()
+        free(self)
 
 
 # You can think of Type as public members and TypeInfo as private members. From
@@ -424,10 +439,10 @@ class TypeState:
         for i = 0; i < array_count(self.uints); i++:
             self.uints[i].free_related_types()
         for p = self.funcptr_types.ptr; p < self.funcptr_types.end(); p++:
-            free_type(&(*p).type)
+            (*p).free()
         free(self.funcptr_types.ptr)
         for p = self.other_types.ptr; p < self.other_types.end(); p++:
-            free_type(&(*p).type)
+            (*p).free()
         free(self.other_types.ptr)
 
 
@@ -564,27 +579,6 @@ def init_types() -> None:
 
     uint_type(8).name = "byte"
     int_type(32).name = "int"
-
-
-# Usually you don't need to free a type. This is in a function to make you
-# think twice about it.
-# TODO: should probably be a method in TypeInfo
-def free_type(t: Type*) -> None:
-    assert t != NULL
-
-    match t.kind:
-        case TypeKind.Class:
-            free(t.classdata.generic_params.ptr)
-            free(t.classdata.fields.ptr)
-        case TypeKind.Enum:
-            free(t.enum_members.ptr)
-        case TypeKind.FuncPtr:
-            free(t.func_ptr.argtypes.ptr)
-        case _:
-            pass
-
-    cast_type_to_typeinfo(t).free_related_types()
-    free(t)
 
 
 # Ensures that the type is freed when compiler is done. Operating system would
