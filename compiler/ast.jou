@@ -248,9 +248,8 @@ enum AstExpressionKind:
     GetFuncPtr          # GetVariable that has resolved to a function pointer
     DotOperator         # foo.bar, don't know yet which way to interpret it
     GetEnumMember       # foo.bar, foo is an enum
-    # TODO: Rename GetClassField to GetField
-    GetClassField       # foo.bar, foo is an instance of a class and bar is a field
-    GetClassFieldPtr    # foo.bar, foo is a pointer to an instance and bar is a field
+    GetField       # foo.bar, foo is an instance of a class and bar is a field
+    GetFieldPtr    # foo.bar, foo is a pointer to an instance and bar is a field
     As
     EnumCount
     # unary operators
@@ -355,10 +354,10 @@ class AstExpression:
                     self.enum_member.member_name,
                     self.enum_member.enum_name,
                 )
-            case AstExpressionKind.GetClassField:
+            case AstExpressionKind.GetField:
                 printf("get class field \"%s\" from instance\n", self.class_field.field_name)
                 self.class_field.instance.print_with_tree_printer(tp.print_prefix(True))
-            case AstExpressionKind.GetClassFieldPtr:
+            case AstExpressionKind.GetFieldPtr:
                 printf("get class field \"%s\" from pointer\n", self.class_field.field_name)
                 self.class_field.instance.print_with_tree_printer(tp.print_prefix(True))
             case AstExpressionKind.As:
@@ -452,8 +451,8 @@ class AstExpression:
                 self.instantiation.free()
             case (
                 AstExpressionKind.DotOperator
-                | AstExpressionKind.GetClassField
-                | AstExpressionKind.GetClassFieldPtr
+                | AstExpressionKind.GetField
+                | AstExpressionKind.GetFieldPtr
             ):
                 self.class_field.free()
             case AstExpressionKind.As:
@@ -524,8 +523,8 @@ class AstExpression:
                 | AstExpressionKind.GetFuncPtr
                 | AstExpressionKind.DotOperator
                 | AstExpressionKind.GetEnumMember
-                | AstExpressionKind.GetClassField
-                | AstExpressionKind.GetClassFieldPtr
+                | AstExpressionKind.GetField
+                | AstExpressionKind.GetFieldPtr
                 | AstExpressionKind.As
                 | AstExpressionKind.EnumCount
             ):
