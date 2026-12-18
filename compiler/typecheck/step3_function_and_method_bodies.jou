@@ -139,7 +139,7 @@ def short_expression_description(expr: AstExpression*) -> byte[200]:
             snprintf(result, sizeof(result), "address of %s", inner)
             return result
 
-        case AstExpressionKind.GetClassField | AstExpressionKind.GetClassFieldPtr | AstExpressionKind.DotOperator:
+        case AstExpressionKind.GetField | AstExpressionKind.GetFieldPtr | AstExpressionKind.DotOperator:
             snprintf(result, sizeof(result), "field '%s'", expr.class_field.field_name)
             return result
 
@@ -169,11 +169,11 @@ def ensure_can_take_address(fom: AstFunctionOrMethod*, expr: AstExpression*, err
         # &pointer[index] = pointer + itemsize*index (doesn't use &pointer)
         or expr.kind == AstExpressionKind.Indexing
         # &pointer.field = pointer + offset (doesn't use &pointer)
-        or expr.kind == AstExpressionKind.GetClassFieldPtr
+        or expr.kind == AstExpressionKind.GetFieldPtr
     ):
         return
 
-    if expr.kind == AstExpressionKind.GetClassField:
+    if expr.kind == AstExpressionKind.GetField:
         # &foo.bar = &foo + offset
         #
         # Turn "cannot assign to %s" into "cannot assign to a field of %s".
@@ -822,11 +822,11 @@ def typecheck_member_that_looks_like_method(state: State*, call: AstCall*) -> Ty
     # Let's finish type-checking the `obj.field` part just like how
     # `typecheck_expression()` function would do it and continue as usual.
     if obj_type.kind == TypeKind.Class:
-        call.function.kind = AstExpressionKind.GetClassField
+        call.function.kind = AstExpressionKind.GetField
     else:
         assert obj_type.kind == TypeKind.Pointer
         assert obj_type.value_type.kind == TypeKind.Class
-        call.function.kind = AstExpressionKind.GetClassFieldPtr
+        call.function.kind = AstExpressionKind.GetFieldPtr
 
     t = typecheck_class_field(state, self_class, member_name, func_location).type
     call.function.types.orig_type = t
@@ -1283,10 +1283,10 @@ def typecheck_expression(state: State*, expr: AstExpression*, type_hint: Type*) 
             # It is either instance.field or pointer_to_instance.field.
             temptype = typecheck_expression_not_void(state, expr.class_field.instance, NULL)
             if temptype.kind == TypeKind.Class:
-                expr.kind = AstExpressionKind.GetClassField
+                expr.kind = AstExpressionKind.GetField
                 result = typecheck_class_field(state, temptype, expr.class_field.field_name, expr.location).type
             elif temptype.kind == TypeKind.Pointer and temptype.value_type.kind == TypeKind.Class:
-                expr.kind = AstExpressionKind.GetClassFieldPtr
+                expr.kind = AstExpressionKind.GetFieldPtr
                 result = typecheck_class_field(state, temptype.value_type, expr.class_field.field_name, expr.location).type
             else:
                 snprintf(
@@ -1295,7 +1295,7 @@ def typecheck_expression(state: State*, expr: AstExpression*, type_hint: Type*) 
                     temptype.name)
                 fail(expr.location, msg)
 
-        case AstExpressionKind.GetClassField | AstExpressionKind.GetClassFieldPtr | AstExpressionKind.GetFuncPtr:
+        case AstExpressionKind.GetField | AstExpressionKind.GetFieldPtr | AstExpressionKind.GetFuncPtr:
             # Constructed here, should not already be like this when we get here
             assert False
 

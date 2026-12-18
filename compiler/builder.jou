@@ -573,20 +573,6 @@ class Builder:
         if inlining_signature == NULL:
             self.uvg_location = location
 
-    # Hashes and returns a unique ID number that represents a value in code.
-    # Also hashes the type, because a changed type may be enough to need a recompile.
-    #
-    # TODO(refactor): I hate this function, delete it. Instead:
-    #   - Prefer hash_new_id() directly
-    #   - Hash the type only when needed
-    def hash_new_value(self, builder: Builder*, t: Type*) -> int64:
-        assert builder == self  # TODO(refactor): this is super dumb, clean up!!!
-        if t == NULL:
-            builder.hash.add_string("no type")
-        else:
-            hash_type(&builder.hash, t)
-        return self.hash_new_id()
-
     # Allocates enough stack space in the function to hold a value of given type.
     # Returns a pointer to the stack space.
     # If allocated stack memory is not a local variable, varname must be NULL.
@@ -700,7 +686,7 @@ class Builder:
             self.hash.add_int(field.union_id)
             # Do not hash field name, renaming fields should not cause recompiling
             # TODO: That is different once we implement debug info.
-            result.hvalue = self.hash_new_value(self, field.type.pointer_type())
+            result.hvalue = self.hash_new_id()
 
             result.lvalue = LLVMBuildStructGEP2(
                 self.llvm_builder,
