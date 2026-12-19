@@ -144,6 +144,11 @@ For more information about joutest, you can look at [joutest's documentation](do
 Sometimes it is useful to look at `.github/workflows/` to see how the CI runs tests.
 
 
+## AI
+
+If you used AI, please mention it briefly when you make a pull request.
+
+
 ## Releases
 
 Using Jou on Linux is easy,
