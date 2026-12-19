@@ -358,3 +358,28 @@ if WINDOWS:
 else:
     @public
     declare unlink(path: byte*) -> int
+
+
+# chdir(path) changes the working directory of the current process.
+# Return value 0 means it succeeded.
+if WINDOWS:
+    declare _chdir(path: byte*) -> int
+    declare _wchdir(path: uint16*) -> int
+
+    @public
+    @inline
+    def chdir(path: byte*) -> int:
+        if is_ascii_string(path):
+            # Easy/fast path for simple strings
+            return _chdir(path)
+        else:
+            wpath = string_to_windows(path, NULL, 0)
+            ret = _wchdir(wpath)
+            saved_errno = get_errno()
+            free(wpath)
+            set_errno(saved_errno)
+            return ret
+
+else:
+    @public
+    declare chdir(path: byte*) -> int
