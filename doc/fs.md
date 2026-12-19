@@ -144,6 +144,8 @@ to get an error message as a string.
 - `unlink(path: byte*) -> int` deletes a file.
     Please [create an issue on GitHub](https://github.com/Akuli/jou/issues/new)
     if you need to delete a directory.
+- `chdir(path: byte*) -> int` changes the working directory of the current
+    process to `path`.
 
 
 ## Windows support
