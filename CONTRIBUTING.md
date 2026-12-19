@@ -1,4 +1,4 @@
-This file explains how to develop the Jou compiler.
+This file explains how to develop Jou.
 
 
 ## Setup
