@@ -55,13 +55,8 @@ Jou has a few different kinds of tokens:
     A double literal with `e` first has
     a double literal without `e` or just one or more digits,
     then `e`, then an optional minus sign, then one or more digits.
-    This may be easier to understand as a state machine:
-
-    ![double validator state machine](images/double-state-machine.png)
-
     The number after `e` specifies how many places to move the decimal point and in which direction.
     For example, `1.2e3` means `1200.0` and `1e-5` means `0.00001`.
-
 - **Byte literals** (also known somewhat misleadingly as character literals)
     consist of a one-byte character placed between single quotes, as in `'a'`.
     Note that `'ö'` is an error, because the `ö` character is two bytes in UTF-8.
