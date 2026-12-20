@@ -210,9 +210,6 @@ def test_find_exe() -> None:
     free(s)
 
 
-if WINDOWS:
-    declare _wfopen(filename: uint16*, mode: uint16*) -> FILE*
-
 def test_unlink() -> None:
     mkdir("tmp", 0o777)
     mkdir("tmp/tests", 0o777)
@@ -225,15 +222,9 @@ def test_unlink() -> None:
     printf("%d\n", unlink("tmp/tests/fs_test_temp.txt"))  # Output: -1
     assert fopen("tmp/tests/fs_test_temp.txt", "r") == NULL
 
-    # TODO: fopen() wrapper that does this automatically
-    if WINDOWS:
-        wname: uint16[100]
-        wmode: uint16[10]
-        string_to_windows("tmp/tests/fs_test_äö.txt", wname, array_count(wname))
-        string_to_windows("w", wmode, array_count(wmode))
-        fclose(_wfopen(wname, wmode))
-    else:
-        fclose(fopen("tmp/tests/fs_test_äö.txt", "w"))
+    f = fopen("tmp/tests/fs_test_äö.txt", "w")
+    assert f != NULL
+    fclose(f)
 
     printf("%d\n", unlink("tmp/tests/fs_test_äö.txt"))  # Output: 0
     printf("%d\n", unlink("tmp/tests/fs_test_äö.txt"))  # Output: -1
