@@ -1,0 +1,49 @@
+// To generate double-state-machine.png from this, run:
+// dot -T png -o double-state-machine.png double-state-machine.gvz
+
+digraph is_valid_double {
+    // Initial state indicator (-> O)
+    start [shape=none, label="", width=0, height=0];
+    start -> 1;
+
+    // the states
+    0[label="0\n\nError state. All\ntransitions not\nshown go here."]
+    1[label="1\n\nInitial state"]
+    2[label="2"]
+    3[label="3"]
+    4[label="4\n\nIf we get here,\nit's something\nlike 3.14", peripheries=2];
+    5[label="5"];
+    6[label="6"];
+    7[label="7\n\nIf we get here,it's\nsomething like\n1e-5 or 12.34e56", peripheries=2];
+
+    // tell graphviz to put node 5 at a reasonable place
+    0 -> 5 [style=invis, weight=1];
+
+    // State 0 transitions
+    0 -> 0 [label="anything"]
+
+    // State 1 transitions
+    1 -> 2 [label="digit"];
+
+    // State 2 transitions
+    2 -> 2 [label="digit"];
+    2 -> 3 [label="dot"];
+    2 -> 5 [label="e"];
+
+    // State 3 transitions
+    3 -> 4 [label="digit"];
+
+    // State 4 transitions
+    4 -> 4 [label="digit"];
+    4 -> 5 [label="e"];
+
+    // State 5 transitions
+    5 -> 7 [label="digit"];
+    5 -> 6 [label="-"];
+
+    // State 6 transitions
+    6 -> 7 [label="digit"];
+
+    // State 7 transitions
+    7 -> 7 [label="digit"];
+}
