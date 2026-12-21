@@ -386,6 +386,5 @@ language-id = "python"  # needed for helix to find runtime/queries/python/*.scm 
 ```
 
 </details>
-    
-I am currently working on making a langserver for Jou,
-but it's not usable enough to be useful yet.
+
+I am currently developing a langserver for Jou, but it's not usable yet.
