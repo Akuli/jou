@@ -546,7 +546,7 @@ class AstToBuilder:
                 assert False
             case AstExpressionKind.GetEnumMember:
                 return self.builder.enum_member(expr.types.orig_type, expr.enum_member.member_name)
-            case AstExpressionKind.GetClassField:
+            case AstExpressionKind.GetField:
                 # Evaluate foo.bar as (&temp).bar, where temp is a temporary copy of foo.
                 # We need to copy, because it's not always possible to evaluate &foo.
                 # For example, consider evaluating some_function().some_field.
@@ -555,7 +555,7 @@ class AstToBuilder:
                 self.builder.set_ptr(ptr, instance)
                 fieldptr = self.builder.class_field_pointer(ptr, expr.class_field.field_name)
                 return self.builder.dereference(fieldptr)
-            case AstExpressionKind.GetClassFieldPtr:
+            case AstExpressionKind.GetFieldPtr:
                 ptr = self.build_expression(expr.class_field.instance)
                 fieldptr = self.builder.class_field_pointer(ptr, expr.class_field.field_name)
                 return self.builder.dereference(fieldptr)
@@ -675,11 +675,11 @@ class AstToBuilder:
         old_location = self.set_location(expr.location)
 
         match expr.kind:
-            case AstExpressionKind.GetClassField:
+            case AstExpressionKind.GetField:
                 # &instance.field = &instance + memory offset
                 ptr = self.build_address_of_expression(expr.class_field.instance)
                 result = self.builder.class_field_pointer(ptr, expr.class_field.field_name)
-            case AstExpressionKind.GetClassFieldPtr:
+            case AstExpressionKind.GetFieldPtr:
                 # &pointer.field = pointer + memory offset
                 ptr = self.build_expression(expr.class_field.instance)
                 result = self.builder.class_field_pointer(ptr, expr.class_field.field_name)

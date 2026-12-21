@@ -1,0 +1,33 @@
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "stdlib/ascii.jou"
+import "stdlib/mem.jou"
+import "stdlib/assert.jou"
+
+global input = embed_text_file("sampleinput2.txt")
+global big_buffer: byte[10_000]
+
+
+def length_works(pattern: byte*, len: int) -> bool:
+    assert len < array_count(big_buffer)
+    memset(big_buffer, '?', len)
+    big_buffer[len] = '\0'  # only for debuggability
+
+    for i = 0; pattern[i] != '\0'; i++:
+        if pattern[i] != '?':
+            if big_buffer[i % len] != pattern[i] and big_buffer[i % len] != '?':
+                return False  # conflict
+            big_buffer[i % len] = pattern[i]
+    return True
+
+def main() -> int:
+    # Remove newlines in input
+    while strstr(input, "\n") != NULL:
+        trim_ascii_whitespace(strstr(input, "\n"))
+
+    len = 1
+    while not length_works(input, len):
+        len++
+    printf("%d\n", len)  # Output: 16
+
+    return 0

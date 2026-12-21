@@ -1,0 +1,35 @@
+import "stdlib/io.jou"
+import "stdlib/assert.jou"
+import "stdlib/str.jou"
+
+global input = embed_text_file("sampleinput1.txt")
+
+
+def evaluate(name: byte*) -> int[2]:
+    search: byte[100]
+    snprintf(search, sizeof(search), "%s is ", name)
+    if starts_with(input, search):
+        p = &input[strlen(search)]
+    else:
+        snprintf(search, sizeof(search), "\n%s is ", name)
+        p = strstr(input, search)
+        assert p != NULL
+        p = &p[strlen(search)]
+
+    x, y: int
+    name1, name2: byte[20]
+    if sscanf(p, "%d,%d from %19s", &x, &y, name1) == 3:
+        return evaluate(name1) + [x, y]
+    elif sscanf(p, "at %d,%d", &x, &y) == 2:
+        return [x, y]
+    elif sscanf(p, "between %19s and %19s", name1, name2) == 2:
+        return (evaluate(name1) + evaluate(name2)) // 2
+    else:
+        printf("dont know how to evaluate: %.*s\n", strcspn(p, "\n") as int, p)
+        assert False
+
+
+def main() -> int:
+    xy = evaluate("SHOVEL")
+    printf("%d,%d\n", xy[0], xy[1])  # Output: 10185,13797
+    return 0

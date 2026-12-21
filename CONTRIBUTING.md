@@ -1,4 +1,4 @@
-This file explains how to develop the Jou compiler.
+This file explains how to develop Jou.
 
 
 ## Setup
@@ -142,6 +142,11 @@ $ make && ./joutest succ -v
 For more information about joutest, you can look at [joutest's documentation](doc/joutest.md).
 
 Sometimes it is useful to look at `.github/workflows/` to see how the CI runs tests.
+
+
+## AI
+
+If you used AI, please mention it briefly when you make a pull request.
 
 
 ## Releases
