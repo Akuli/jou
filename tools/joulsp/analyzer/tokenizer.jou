@@ -522,6 +522,42 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, temp_allocator
     temp_allocator.reset(checkpoint)
 
 
+def is_open(t: Token*) -> bool:
+    return t.is_operator("(") or t.is_operator("[") or t.is_operator("{")
+def is_close(t: Token*) -> bool:
+    return t.is_operator(")") or t.is_operator("]") or t.is_operator("}")
+
+
+# This function assumes that the parentheses match already!
+def ignore_whitespace_inside_parentheses(t: Token*) -> None:
+    out = t
+    depth = 0
+
+    for ; t.kind != TokenKind.EndOfFile; t++:
+        depth += is_open(t) as int
+        depth -= is_close(t) as int
+        if depth == 0 or (t.kind != TokenKind.Newline and t.kind != TokenKind.Indent):
+            *out++ = *t
+
+    assert depth == 0
+    *out = *t
+
+
+# Jou allows trailing commas absolutely everywhere :)
+# This function assumes that the parentheses match already!
+#
+# TODO: test foo(,) it should be error
+def ignore_trailing_commas(t: Token*) -> None:
+    tokens_start = t
+    out = t
+
+    for ; t.kind != TokenKind.EndOfFile; t++:
+        if not (t > tokens_start and not is_open(&t[-1]) and t.is_operator(",") and is_close(&t[1])):
+            *out++ = *t
+
+    *out = *t
+
+
 @public
 def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -> Token*:
     # There should be a zero byte after the code. That is used to check for end
@@ -614,13 +650,16 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
     handle_parentheses(dc, tokens.ptr, &temp_allocator)
     temp_allocator.free_everything()
 
+    ignore_whitespace_inside_parentheses(tokens.ptr)
+    ignore_trailing_commas(tokens.ptr)
+
     return tokens.ptr
 
 
 # quick and dirty test
 def main() -> int:
     allocator = Allocator{}
-    code = "def foo() -> None:\n    pass\n\ndef main() -> int:\n   #a \n  return 0"
+    code = "def main(\n  argc: int,\n  argv: byte**\n) -> int:\n    return 0"
     dc = DiagnosticsCollector{allocator = &allocator, file_content_start = code}
 
     tokens = tokenize(Slice[byte]{ptr = code, len = strlen(code)}, &dc, &allocator)

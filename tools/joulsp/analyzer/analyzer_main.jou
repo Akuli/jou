@@ -1,10 +1,14 @@
 import "stdlib/list.jou"
+import "stdlib/io.jou"
 import "stdlib/intnative.jou"
 import "stdlib/assert.jou"
 
 import "../allocator.jou"
+import "./ast.jou"
 import "./analyzer_state.jou"
+import "./parser.jou"
 import "./tokenizer.jou"
+import "./diagnostics.jou"
 
 
 @public
@@ -20,21 +24,26 @@ def analyze(state: AnalyzerState*) -> None:
             continue
 
         # TODO: not quite right
+        # TODO: why not quite right? current me doesn't understand past me.
         if not file.is_open_in_editor:
             continue
 
         assert file.content != NULL
 
-        # TODO: don't tokenize every jou file every time
-        tokens = tokenize(
+        dc = DiagnosticsCollector{
+            allocator = &state.analyze_allocator,
+            out = &file.diagnostics,
+            file_content_start = file.content,
+        }
+
+        # TODO: don't parse every jou file every time
+        ast = parse(
             Slice[byte]{ptr = file.content, len = file.size as intnative},
-            &file.diagnostics,
+            &dc,
             &state.analyze_allocator,
         )
 
-#        fprintf(get_stderr(), "--- Tokens for %s ---\n", file.path)
-#        for t = tokens; ; t++:
-#            t.print()
-#            if t.kind == TokenKind.EndOfFile:
-#                break
+#        fprintf(get_stderr(), "--- AST for %s ---\n", file.path)
+#        ast.print(0)
 #        fprintf(get_stderr(), "\n")
+#        fflush(get_stderr())

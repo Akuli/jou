@@ -167,7 +167,7 @@ def parse_def(state: ParserState*) -> AstStatement:
     return stmt
 
 
-def parse_oneline_statement(state: ParserState*) -> AstStatement:
+def parse_oneline_statement(state: ParserState*, its_supposed_to_be_the_whole_line: bool) -> AstStatement:
     stmt = AstStatement{kind = AstStatementKind.Error}
 
     match state.token.kind:
@@ -185,7 +185,12 @@ def parse_oneline_statement(state: ParserState*) -> AstStatement:
         case _:
             pass
 
-    skip_to_end_of_line_with_error(state, "not a valid statement")
+    # If we get here, we couldn't parse it at all.
+    if its_supposed_to_be_the_whole_line:
+        skip_to_end_of_line_with_error(state, "not a valid statement")
+    else:
+        error1(state, "not a valid statement")
+        state.token++
     return AstStatement{kind = AstStatementKind.Error}
 
 
@@ -197,14 +202,29 @@ def parse_statement(state: ParserState*) -> AstStatement:
         case _:
             pass
 
-    stmt = parse_oneline_statement(state)
+    stmt = parse_oneline_statement(state, True)
 
-    # TODO: test this error
-    skip_to_end_of_line_with_error(state, "unexpected code at end of line")
+    if stmt.kind == AstStatementKind.Error:
+        skip_to_end_of_line(&state.token)
+    else:
+        # TODO: test this error
+        skip_to_end_of_line_with_error(state, "unexpected code at end of line")
 
-    # This handles files that end without a trailing newline
-    if state.token.kind == TokenKind.Newline:
-        state.token++
+    if (
+        stmt.kind == AstStatementKind.Error
+        and state.token.kind == TokenKind.Newline
+        and state.token[-1].is_operator(":")
+        and state.token[1].kind == TokenKind.Indent
+        and state.token[1].slice.len > state.indent_level
+    ):
+        # Hopefully this results in fewer parse errors if you e.g. spell "if" as "iff" accidentally
+        # TODO: add a test, e.g. "iff foo:\n    x = 1\nelsee:\n    x = 2"
+        state.token--
+        stmt.body = parse_indented_body(state)
+    else:
+        # This handles files that end without a trailing newline
+        if state.token.kind == TokenKind.Newline:
+            state.token++
 
     return stmt
 
@@ -231,12 +251,20 @@ def parse_indented_body(state: ParserState*) -> Slice[AstStatement]:
 
     result = Slice[AstStatement]{}
     while state.token.kind == TokenKind.Indent and state.token.slice.len > old_indent_level:
-        if state.token.slice.len != state.indent_level:
-            error1(state, "indentation must be a multiple of 4 spaces")
-        state.token++
-
-        result.append(state.allocator, parse_statement(state))
-        assert state.indent_level == old_indent_level + 4  # If this fails, you forgot to restore it somewhere
+        if state.token.slice.len == state.indent_level:
+            state.token++
+            stmt = parse_statement(state)
+            assert state.indent_level == old_indent_level + 4  # If this fails, you forgot to restore it somewhere
+        else:
+            if state.token.slice.len % 4 == 0:
+                error1(state, "unexpected indent")
+            else:
+                error1(state, "indentation must be a multiple of 4 spaces")
+            stmt = AstStatement{kind = AstStatementKind.Error}
+            skip_to_end_of_line(&state.token)
+            if state.token.kind != TokenKind.EndOfFile:
+                state.token++
+        result.append(state.allocator, stmt)
 
     if result.len == 0:
         state.dc.add_error(first_line_end.slice, "the next line of code after this should be indented")
@@ -254,9 +282,10 @@ def parse_file(state: ParserState*) -> Ast:
     return ast
 
 
+@public
 def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -> Ast:
     temp_allocator = Allocator{}
-    tokens = tokenize(code, dc, allocator)
+    tokens = tokenize(code, dc, &temp_allocator)
 
     state = ParserState{dc = dc, token = tokens, allocator = allocator}
     ast = parse_file(&state)
@@ -267,7 +296,7 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
 
 # quick and dirty test
 def main() -> int:
-    code = "def func(x: int) -> None:\n    pass\ndef main() -> int:\n   #a \n    return 0"
+    code = "if foo:\n    1\nelse:\n    2\n"
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}
