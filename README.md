@@ -363,6 +363,8 @@ add this too:
 ```toml
 [Jou.langserver]
 command = "/home/akuli/jou/joulsp"  # replace with full path to joulsp (joulsp.exe on Windows)
+# Some debugging flags:
+#command = "/home/akuli/jou/joulsp -v --record /home/akuli/jou/joulsp-record.bin"
 language_id = "jou"
 ```
 
