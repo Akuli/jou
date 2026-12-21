@@ -16,7 +16,7 @@ if LINUX and X86_CPU and not IS_32BIT:
     @public
     declare stat(pathname: byte*, statbuf: Stat*) -> int
 
-elif NETBSD and X86_CPU and not IS_32BIT:
+elif NETBSD:
     @public
     class Stat:
         padding1: byte[64]
@@ -32,6 +32,9 @@ elif NETBSD and X86_CPU and not IS_32BIT:
     @public
     def stat(pathname: byte*, statbuf: Stat*) -> int:
         return __stat50(pathname, statbuf)
+
+else:
+    assert False  # unsupported platform
 
 
 # simple demo:  jou posix_stat.jou
