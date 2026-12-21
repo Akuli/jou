@@ -1,4 +1,5 @@
 import "stdlib/assert.jou"
+import "stdlib/ascii.jou"
 import "stdlib/intnative.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
@@ -156,11 +157,22 @@ def parse_signature(state: ParserState*, out: AstStatement*) -> bool:
     return True
 
 
+def parse_string(state: ParserState*) -> byte*:
+    assert state.token.kind == TokenKind.String
+    # TODO: do this properly!!! handle escapes etc
+    result = (state.token++).source_string(state.allocator)
+    result[0] = ' '
+    result[strlen(result)-1] = ' '
+    trim_ascii_whitespace(result)
+
+    return result
+
+
 def parse_def(state: ParserState*) -> AstStatement:
     assert state.token.is_keyword("def")
     state.token++
-
     stmt = AstStatement{kind = AstStatementKind.Def}
+
     if parse_signature(state, &stmt):
         parse_colon_before_indented_body(state)
     else:
@@ -168,22 +180,45 @@ def parse_def(state: ParserState*) -> AstStatement:
     stmt.body = parse_indented_body(state)
     return stmt
 
+def parse_import(state: ParserState*) -> AstStatement:
+    assert state.token.is_keyword("import")
+    state.token++
+    stmt = AstStatement{kind = AstStatementKind.Def}
+
+    if state.token.kind != TokenKind.String:
+        expected_got_error(state, "a string to specify the file name")
+        return AstStatement{kind = AstStatementKind.Error}
+    stmt.path = parse_string(state)
+    if stmt.path == NULL:
+        stmt.kind = AstStatementKind.Error
+    return stmt
+
+def parse_pass(state: ParserState*) -> AstStatement:
+    assert state.token.is_keyword("pass")
+    state.token++
+    return AstStatement{kind = AstStatementKind.Pass}
+
+def parse_return(state: ParserState*) -> AstStatement:
+    assert state.token.is_keyword("return")
+    state.token++
+
+    # TODO: actually parse the return value
+    skip_to_end_of_line(&state.token)
+    ret: AstExpression* = state.allocator.alloc(sizeof(*ret))
+    *ret = AstExpression{kind = AstExpressionKind.Error}
+    return AstStatement{kind = AstStatementKind.Return, return_value = ret}
 
 def parse_oneline_statement(state: ParserState*, its_supposed_to_be_the_whole_line: bool) -> AstStatement:
     stmt = AstStatement{kind = AstStatementKind.Error}
 
     match state.token.kind:
         case TokenKind.Keyword:
+            if state.token.is_keyword("import"):
+                return parse_import(state)
             if state.token.is_keyword("pass"):
-                state.token++
-                return AstStatement{kind = AstStatementKind.Pass}
+                return parse_pass(state)
             if state.token.is_keyword("return"):
-                state.token++
-                # TODO: actually parse the return value
-                skip_to_end_of_line(&state.token)
-                ret: AstExpression* = state.allocator.alloc(sizeof(*ret))
-                *ret = AstExpression{kind = AstExpressionKind.Error}
-                return AstStatement{kind = AstStatementKind.Return, return_value = ret}
+                return parse_return(state)
         case _:
             pass
 
@@ -235,7 +270,7 @@ def parse_colon_before_indented_body(state: ParserState*) -> None:
         state.token++
 
     if not (state.token.kind == TokenKind.Indent and state.token.slice.len > state.indent_level):
-        error1(state, "the line after ':' should be indented")
+        error1(state, "the next line after ':' should be indented")
 
 # Does not check whether there is actually indented code where this is going.
 # In some error cases there isn't, and this returns empty array with no errors.

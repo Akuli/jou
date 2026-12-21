@@ -153,6 +153,7 @@ class AstExpression:
 @public
 enum AstStatementKind:
     Error           # meaning: error message has been shown, just try to avoid producing more
+    Import
     Declare
     Def
     ExpressionStatement  # Evaluate an expression. Discard the result.
@@ -162,6 +163,7 @@ enum AstStatementKind:
 
 global AST_STATEMENT_KIND_NAMES: byte*[enum_count(AstStatementKind)] = [
     "Error",
+    "Import",
     "Declare",
     "Def",
     "ExpressionStatement",
@@ -173,6 +175,9 @@ global AST_STATEMENT_KIND_NAMES: byte*[enum_count(AstStatementKind)] = [
 @public
 class AstStatement:
     kind: AstStatementKind
+
+    # Import
+    path: byte*
 
     # Declare, Def
     name: byte*
@@ -196,6 +201,8 @@ class AstStatement:
         s: byte[100]
 
         debug_print(level, "kind", AST_STATEMENT_KIND_NAMES[self.kind as int])
+        if self.path != NULL:
+            debug_print(level, "path", self.path)
         if self.name != NULL:
             debug_print(level, "name", self.name)
         for i = 0; i < self.params.len; i++:
