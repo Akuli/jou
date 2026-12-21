@@ -153,23 +153,25 @@ class AstExpression:
 @public
 enum AstStatementKind:
     Error           # meaning: error message has been shown, just try to avoid producing more
-    Import
+    Call
+    Class
     Declare
     Def
     ExpressionStatement  # Evaluate an expression. Discard the result.
-    Call
-    Return
+    Import
     Pass
+    Return
 
 global AST_STATEMENT_KIND_NAMES: byte*[enum_count(AstStatementKind)] = [
     "Error",
-    "Import",
+    "Call",
+    "Class",
     "Declare",
     "Def",
     "ExpressionStatement",
-    "Call",
-    "Return",
+    "Import",
     "Pass",
+    "Return",
 ]
 
 @public
@@ -179,12 +181,14 @@ class AstStatement:
     # Import
     path: byte*
 
-    # Declare, Def
+    # Declare, Def, Class
     name: byte*
+
+    # Declare, Def
     params: Slice[AstNameType]  # not same as args
     return_type: AstType*
 
-    # Def
+    # Def, Class
     body: Slice[AstStatement]
 
     # ExpressionStatement

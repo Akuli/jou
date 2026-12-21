@@ -168,18 +168,6 @@ def parse_string(state: ParserState*) -> byte*:
     return result
 
 
-def parse_def(state: ParserState*) -> AstStatement:
-    assert state.token.is_keyword("def")
-    state.token++
-    stmt = AstStatement{kind = AstStatementKind.Def}
-
-    if parse_signature(state, &stmt):
-        parse_colon_before_indented_body(state)
-    else:
-        skip_to_next_line(&state.token)
-    stmt.body = parse_indented_body(state)
-    return stmt
-
 def parse_import(state: ParserState*) -> AstStatement:
     assert state.token.is_keyword("import")
     state.token++
@@ -231,9 +219,40 @@ def parse_oneline_statement(state: ParserState*, its_supposed_to_be_the_whole_li
     return AstStatement{kind = AstStatementKind.Error}
 
 
+def parse_class(state: ParserState*) -> AstStatement:
+    assert state.token.is_keyword("class")
+    state.token++
+    stmt = AstStatement{kind = AstStatementKind.Class}
+
+    if state.token.kind == TokenKind.Name:
+        stmt.name = (state.token++).source_string(state.allocator)
+        parse_colon_before_indented_body(state)
+    else:
+        # TODO: test this error
+        expected_got_error(state, "a name for the class")
+        stmt.kind = AstStatementKind.Error
+        skip_to_next_line(&state.token)
+
+    stmt.body = parse_indented_body(state)
+    return stmt
+
+def parse_def(state: ParserState*) -> AstStatement:
+    assert state.token.is_keyword("def")
+    state.token++
+    stmt = AstStatement{kind = AstStatementKind.Def}
+
+    if parse_signature(state, &stmt):
+        parse_colon_before_indented_body(state)
+    else:
+        skip_to_next_line(&state.token)
+    stmt.body = parse_indented_body(state)
+    return stmt
+
 def parse_statement(state: ParserState*) -> AstStatement:
     match state.token.kind:
         case TokenKind.Keyword:
+            if state.token.is_keyword("class"):
+                return parse_class(state)
             if state.token.is_keyword("def"):
                 return parse_def(state)
         case _:
