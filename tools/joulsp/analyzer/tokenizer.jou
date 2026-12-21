@@ -547,15 +547,18 @@ def ignore_whitespace_inside_parentheses(t: Token*) -> None:
 # This function assumes that the parentheses match already!
 #
 # TODO: test foo(,) it should be error
-def ignore_trailing_commas(t: Token*) -> None:
-    tokens_start = t
-    out = t
-
-    for ; t.kind != TokenKind.EndOfFile; t++:
-        if not (t > tokens_start and not is_open(&t[-1]) and t.is_operator(",") and is_close(&t[1])):
-            *out++ = *t
-
-    *out = *t
+#
+# TODO: delete this? It's currently not used, because turns out it didn't
+# simplify code elsewhere like I thought it would.
+#def ignore_trailing_commas(t: Token*) -> None:
+#    tokens_start = t
+#    out = t
+#
+#    for ; t.kind != TokenKind.EndOfFile; t++:
+#        if not (t > tokens_start and not is_open(&t[-1]) and t.is_operator(",") and is_close(&t[1])):
+#            *out++ = *t
+#
+#    *out = *t
 
 
 @public
@@ -651,7 +654,7 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
     temp_allocator.free_everything()
 
     ignore_whitespace_inside_parentheses(tokens.ptr)
-    ignore_trailing_commas(tokens.ptr)
+    #ignore_trailing_commas(tokens.ptr)
 
     return tokens.ptr
 

@@ -42,6 +42,11 @@ def skip_to_end_of_line(t: Token**) -> None:
     while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline:
         ++*t
 
+def skip_to_next_line(t: Token**) -> None:
+    skip_to_end_of_line(t)
+    if (*t).kind == TokenKind.Newline:
+        ++*t
+
 def skip_to_op(t: Token**, op: byte*) -> None:
     while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline and not (*t).is_operator(op):
         ++*t
@@ -104,48 +109,46 @@ def expected_got_error(state: ParserState*, expected: byte*) -> None:
 
 
 # name(arg1: type1, arg2: type2) -> returntype
-def parse_signature(state: ParserState*, out: AstStatement*) -> None:
+#
+# Returns False if the signature is so broken that it's probably best to not
+# complain about whatever comes after it.
+def parse_signature(state: ParserState*, out: AstStatement*) -> bool:
     # Anything with a signature always has a return type, set it to error for now
     out.return_type = state.allocator.alloc(sizeof(*out.return_type))
     *out.return_type = AstType{kind = AstTypeKind.Error}
 
     assert out.name == NULL  # be prepared to handle this elsewhere...
 
-    if state.token.kind == TokenKind.Name:
-        out.name = (state.token++).source_string(state.allocator)
-    else:
+    if state.token.kind != TokenKind.Name:
         # TODO: test this error
         expected_got_error(state, "a function name")
-
-        # Looks pretty bad, let's see if there's anything salvageable here
-        skip_to_op2(&state.token, "(", "->")
-        if not state.token.is_operator("(") and not state.token.is_operator("->"):
-            # Nope, it's very broken, like "def" on a line of its own and that's it
-            # TODO: test the various stages of typing a valid definition
-            return
+        return False
+    out.name = (state.token++).source_string(state.allocator)
 
     # Find the '('. Ideally it would be just after the function name, but
     # if there's some junk in between, let's try to handle that too.
     # TODO: test this error
-    if skip_to_op_with_error(state, "(", "unexpected code between function name and parameters"):
-        # Let's try to parse the parameters
-        state.token++
-        while not state.token.is_operator(")"):
-            # TODO: parse parameter properly
-            skip_to_op2(&state.token, ",", ")")
-
-            if not state.token.is_operator(","):
-                break
-            state.token++
-
-        if state.token.is_operator(")"):
-            state.token++
-        else:
-            # TODO: test this error
-            expected_got_error(state, "a ')' to end the function parameters")
-    else:
+    if not skip_to_op_with_error(state, "(", "unexpected code between function name and parameters"):
         # TODO: test this error
         error1(state, "missing '(' after function name")
+        return False
+
+    # Let's try to parse the parameters
+    state.token++
+    while not state.token.is_operator(")"):
+        # TODO: parse parameter properly
+        skip_to_op2(&state.token, ",", ")")
+
+        if not state.token.is_operator(","):
+            break
+        state.token++
+
+    if state.token.is_operator(")"):
+        state.token++
+    else:
+        # TODO: test this error
+        expected_got_error(state, "a ')' to end the function parameters")
+        return False
 
     # TODO: test this error
     if skip_to_op_with_error(state, "->", "unexpected code before '->' and return type"):
@@ -155,6 +158,9 @@ def parse_signature(state: ParserState*, out: AstStatement*) -> None:
     else:
         # TODO: test this error
         error1(state, "return type must be specified with '->', or with '-> None' if the function doesn't return anything")
+        return False
+
+    return True
 
 
 def parse_def(state: ParserState*) -> AstStatement:
@@ -162,7 +168,10 @@ def parse_def(state: ParserState*) -> AstStatement:
     state.token++
 
     stmt = AstStatement{kind = AstStatementKind.Def}
-    parse_signature(state, &stmt)
+    if parse_signature(state, &stmt):
+        parse_colon_before_indented_body(state)
+    else:
+        skip_to_next_line(&state.token)
     stmt.body = parse_indented_body(state)
     return stmt
 
@@ -205,31 +214,18 @@ def parse_statement(state: ParserState*) -> AstStatement:
     stmt = parse_oneline_statement(state, True)
 
     if stmt.kind == AstStatementKind.Error:
-        skip_to_end_of_line(&state.token)
+        skip_to_next_line(&state.token)
+        stmt.body = parse_indented_body(state)  # useful for e.g. misspelled "wihle foo:"
     else:
         # TODO: test this error
         skip_to_end_of_line_with_error(state, "unexpected code at end of line")
-
-    if (
-        stmt.kind == AstStatementKind.Error
-        and state.token.kind == TokenKind.Newline
-        and state.token[-1].is_operator(":")
-        and state.token[1].kind == TokenKind.Indent
-        and state.token[1].slice.len > state.indent_level
-    ):
-        # Hopefully this results in fewer parse errors if you e.g. spell "if" as "iff" accidentally
-        # TODO: add a test, e.g. "iff foo:\n    x = 1\nelsee:\n    x = 2"
-        state.token--
-        stmt.body = parse_indented_body(state)
-    else:
-        # This handles files that end without a trailing newline
         if state.token.kind == TokenKind.Newline:
             state.token++
 
     return stmt
 
 
-def parse_indented_body(state: ParserState*) -> Slice[AstStatement]:
+def parse_colon_before_indented_body(state: ParserState*) -> None:
     if skip_to_op_with_error(state, ":", "unexpected code before ':'"):
         state.token++
         # TODO: test this error
@@ -246,6 +242,14 @@ def parse_indented_body(state: ParserState*) -> Slice[AstStatement]:
     if state.token.kind == TokenKind.Newline:
         state.token++
 
+    if not (state.token.kind == TokenKind.Indent and state.token.slice.len > state.indent_level):
+        state.dc.add_error(first_line_end.slice, "the next line of code after this should be indented")
+
+# Does not check whether there is actually indented code where this is going.
+# In some error cases there isn't, and this returns empty array with no errors.
+#
+# Usually parse_colon_before_indented_body() does that checking.
+def parse_indented_body(state: ParserState*) -> Slice[AstStatement]:
     old_indent_level = state.indent_level
     state.indent_level += 4
 
@@ -257,17 +261,16 @@ def parse_indented_body(state: ParserState*) -> Slice[AstStatement]:
             assert state.indent_level == old_indent_level + 4  # If this fails, you forgot to restore it somewhere
         else:
             if state.token.slice.len % 4 == 0:
-                error1(state, "unexpected indent")
+                # TODO: test this error
+                error1(state, "unexpected indentation")
             else:
+                # TODO: test this error
                 error1(state, "indentation must be a multiple of 4 spaces")
             stmt = AstStatement{kind = AstStatementKind.Error}
             skip_to_end_of_line(&state.token)
             if state.token.kind != TokenKind.EndOfFile:
                 state.token++
         result.append(state.allocator, stmt)
-
-    if result.len == 0:
-        state.dc.add_error(first_line_end.slice, "the next line of code after this should be indented")
 
     state.indent_level = old_indent_level
     return result
