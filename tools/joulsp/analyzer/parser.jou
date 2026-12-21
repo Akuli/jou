@@ -125,11 +125,7 @@ def parse_signature(state: ParserState*, out: AstStatement*) -> bool:
         return False
     out.name = (state.token++).source_string(state.allocator)
 
-    # Find the '('. Ideally it would be just after the function name, but
-    # if there's some junk in between, let's try to handle that too.
-    # TODO: test this error
-    if not skip_to_op_with_error(state, "(", "unexpected code between function name and parameters"):
-        # TODO: test this error
+    if not state.token.is_operator("("):
         error1(state, "missing '(' after function name")
         return False
 
@@ -143,22 +139,19 @@ def parse_signature(state: ParserState*, out: AstStatement*) -> bool:
             break
         state.token++
 
-    if state.token.is_operator(")"):
-        state.token++
-    else:
+    if not state.token.is_operator(")"):
         # TODO: test this error
         expected_got_error(state, "a ')' to end the function parameters")
         return False
+    state.token++
 
-    # TODO: test this error
-    if skip_to_op_with_error(state, "->", "unexpected code before '->' and return type"):
-        state.token++
-        # TODO: parse type properly
-        skip_to_op(&state.token, ":")
-    else:
-        # TODO: test this error
-        error1(state, "return type must be specified with '->', or with '-> None' if the function doesn't return anything")
+    if not state.token.is_operator("->"):
+        error1(state, "after ')', there should be '->' and a return type, or '-> None' if the function doesn't return anything")
         return False
+    state.token++
+
+    # TODO: parse type properly
+    skip_to_op(&state.token, ":")
 
     return True
 
@@ -238,12 +231,11 @@ def parse_colon_before_indented_body(state: ParserState*) -> None:
         skip_to_end_of_line_with_error(state, "there should be ':' followed by a new line with more indentation")
 
     assert state.token.kind == TokenKind.Newline or state.token.kind == TokenKind.EndOfFile
-    first_line_end = state.token
     if state.token.kind == TokenKind.Newline:
         state.token++
 
     if not (state.token.kind == TokenKind.Indent and state.token.slice.len > state.indent_level):
-        error1(state, "this line should be indented")
+        error1(state, "the line after ':' should be indented")
 
 # Does not check whether there is actually indented code where this is going.
 # In some error cases there isn't, and this returns empty array with no errors.
@@ -299,7 +291,7 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
 
 # quick and dirty test
 def main() -> int:
-    code = "if foo:\n    1\nelse:\n    2\n"
+    code = "def foo() -> None:\n    "
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}

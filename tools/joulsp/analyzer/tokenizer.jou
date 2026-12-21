@@ -595,7 +595,12 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
                 case ' ':
                     if just_had_newline:
                         indent(&state, &next_token)
-                        if *state.ptr == '\n' or *state.ptr == '#':
+                        # TODO: test all these. For example, for '\0' you can do:
+                        #
+                        #       "def foo() -> None:\n    "
+                        #
+                        #       Before I added '\0' here, that produced no errors!
+                        if *state.ptr == '\n' or *state.ptr == '#' or *state.ptr == '\0':
                             # not really an indent
                             continue
                     else:
@@ -662,7 +667,7 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
 # quick and dirty test
 def main() -> int:
     allocator = Allocator{}
-    code = "def main(\n  argc: int,\n  argv: byte**\n) -> int:\n    return 0"
+    code = "def bla() -> None:\n    "
     dc = DiagnosticsCollector{allocator = &allocator, file_content_start = code}
 
     tokens = tokenize(Slice[byte]{ptr = code, len = strlen(code)}, &dc, &allocator)
