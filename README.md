@@ -352,14 +352,19 @@ pygments_lexer = "pygments.lexers.Python3Lexer"
 syntax_highlighter = "pygments"
 comment_prefix = '#'
 autoindent_regexes = {dedent = 'return( .+)?|break|pass|continue', indent = '.*:'}
-
-[Jou.langserver]
-command = "/home/akuli/jou/joulsp"  # replace with full path to joulsp (joulsp.exe on Windows)
-language_id = "jou"
 ```
 
 To apply this configuration, copy/paste it to end of Porcupine's `filetypes.toml`
 (menubar at top --> *Settings* --> *Config Files* --> *Edit filetypes.toml*).
+
+If you also want to use the `joulsp` language server (experimental, not recommended yet),
+add this too:
+
+```toml
+[Jou.langserver]
+command = "/home/akuli/jou/joulsp"  # replace with full path to joulsp (joulsp.exe on Windows)
+language_id = "jou"
+```
 
 </details>
 
@@ -382,3 +387,5 @@ language-id = "python"  # needed for helix to find runtime/queries/python/*.scm 
 
 </details>
     
+I am currently working on making a langserver for Jou,
+but it's not usable enough to be useful yet.
