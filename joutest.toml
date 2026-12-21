@@ -219,11 +219,16 @@ expected_exit_code = "any"
 ###############
 
 [[tests]]
-files = [
-    "tools/joulsp_tests/*.jou",
-]
-output_comment_rules = {
-    Output = '{comment}',
-    Warning = 'compiler warning for file "{file}", line {line}: {comment}'
-}
-output_comment_order = ["Warning", "Output"]
+files = "tools/joulsp_tests/*.jou"
+
+[[tests]]
+files = "tools/joulsp_tests/replay_files/*.bin"
+command = ["joulsp", "--replay", "{file}"]
+output_comment_rules = {}
+stdout = "discard"
+
+[[tests]]
+files = "tools/joulsp_tests/replay_files/bad_didOpen_crash.bin"
+# This one is supposed to show an error and exit(1)
+stderr = "discard"
+expected_exit_code = 1

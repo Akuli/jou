@@ -186,7 +186,7 @@ def consume_input(state: LangserverState*) -> None:
 
 
 @public
-def langserver(record_file: FILE*, replay_file: FILE*, debug_prints: bool) -> noreturn:
+def langserver(record_file: FILE*, replay_file: FILE*, debug_prints: bool) -> int:
     state = LangserverState{record_file = record_file, replay_file = replay_file}
     state.analyzer_state.mode = AnalyzerMode.Langserver
     state.analyzer_state.debug_prints = debug_prints
@@ -195,10 +195,17 @@ def langserver(record_file: FILE*, replay_file: FILE*, debug_prints: bool) -> no
     while True:
         input = get_input(&state)
         if input == NULL:
+            # End Of File (EOF)
+            #
             # For some reason I don't understand, whoever designed langserver
-            # protocol didn't think that this would be a good way to stop a
-            # langserver. Instead, there are TWO requests that the editor has
-            # to send to properly stop a langserver (shutdown and exit).
+            # protocol didn't think that EOF would be a good way to stop a
+            # langserver.
+            #
+            # When --record is used and the langserver crashes, the resulting
+            # file doesn't have shutdown and exit, so let's not require them
+            # during replay.
+            if state.replay_file != NULL:
+                return 0
             langserver_fail("stdin was closed")
 
         if state.record_file != NULL:

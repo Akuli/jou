@@ -24,7 +24,7 @@ LLVM_CONFIG != \
 	|| command -v /opt/homebrew/opt/llvm@17/bin/llvm-config \
 	|| command -v llvm-config
 
-all: jou joutest
+all: jou joutest joulsp
 
 config.jou: Makefile.posix
 	@v=`$(LLVM_CONFIG) --version`; case "$$v" in 17.*|18.*|19.*|20.*|21.*|22.*) ;; *) echo "Error: Found unsupported LLVM version $$v. Only LLVM 17,18,19,20,21,22 are supported."; exit 1; esac
@@ -61,6 +61,7 @@ jou_bootstrap: scripts/bootstrap.sh scripts/bootstrap_transpiler.py config.jou
 
 COMPILER_SOURCES != echo compiler/*.jou compiler/*/*.jou
 JOUTEST_SOURCES != echo tools/joutest/*.jou tools/joutest/*.toml
+JOULSP_SOURCES != find tools/joulsp -name '*.jou'
 
 jou: jou_bootstrap config.jou $(COMPILER_SOURCES)
 	./jou_bootstrap -o jou compiler/main.jou
@@ -68,10 +69,8 @@ jou: jou_bootstrap config.jou $(COMPILER_SOURCES)
 joutest: jou_bootstrap $(JOUTEST_SOURCES)
 	./jou_bootstrap -o joutest tools/joutest/main.jou
 
-# TODO: somewhat temporary, should probably do this with jou_bootstrap and add to "all"
-JOULSP_SOURCES != find tools/joulsp -name '*.jou'
-joulsp: jou $(JOULSP_SOURCES)
-	./jou -o joulsp tools/joulsp/main.jou
+joulsp: jou_bootstrap $(JOULSP_SOURCES)
+	./jou_bootstrap -o joulsp tools/joulsp/main.jou
 
 # Does not delete tmp/bootstrap_cache because bootstrapping is slow.
 .PHONY: clean
