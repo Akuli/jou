@@ -159,6 +159,7 @@ enum AstStatementKind:
     Def
     ExpressionStatement  # Evaluate an expression. Discard the result.
     Import
+    NamesAndType  # x, y: int
     Pass
     Return
 
@@ -170,6 +171,7 @@ global AST_STATEMENT_KIND_NAMES: byte*[enum_count(AstStatementKind)] = [
     "Def",
     "ExpressionStatement",
     "Import",
+    "NamesAndType",
     "Pass",
     "Return",
 ]
@@ -183,6 +185,10 @@ class AstStatement:
 
     # Declare, Def, Class
     name: byte*
+
+    # NamesAndType
+    names: Slice[byte*]
+    type: AstType*
 
     # Declare, Def
     params: Slice[AstNameType]  # not same as args
@@ -209,6 +215,12 @@ class AstStatement:
             debug_print(level, "path", self.path)
         if self.name != NULL:
             debug_print(level, "name", self.name)
+        for i = 0; i < self.names.len; i++:
+            sprintf(s, "names[%d]", i)
+            debug_print(level, s, self.names.ptr[i])
+        if self.type != NULL:
+            debug_print(level, "type", NULL)
+            self.type.print(level + 1)
         for i = 0; i < self.params.len; i++:
             sprintf(s, "params[%d]", i)
             debug_print(level, s, NULL)

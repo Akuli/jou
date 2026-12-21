@@ -168,12 +168,63 @@ def parse_string(state: ParserState*) -> byte*:
     return result
 
 
+def parse_names_and_type(state: ParserState*) -> AstStatement:
+    assert state.token.kind == TokenKind.Name
+
+    stmt = AstStatement{kind = AstStatementKind.NamesAndType}
+    stmt.names.append(state.allocator, (state.token++).source_string(state.allocator))
+
+    # TODO: test this case: "x, : int"
+    # For example, this error would be bad because the user thinks that there can be only one variable name
+    #   expected e.g. 'x: int', got ','
+    while state.token.is_operator(","):
+        state.token++
+        if state.token.kind != TokenKind.Name:
+            # TODO: this good error?
+            # TODO: test this error
+            expected_got_error(state, "a name")
+            skip_to_op(&state.token, ":")
+            if not state.token.is_operator(":"):
+                # TODO: test this
+                # there's no ':', so it's pretty broken, we already showed an error
+                return AstStatement{kind = AstStatementKind.Error}
+            break
+        stmt.names.append(state.allocator, (state.token++).source_string(state.allocator))
+
+    state.token.print()
+
+    if not state.token.is_operator(":"):
+        # Put the actual variable names in the error message
+        # TODO: test this
+        prefix = "the ':' of e.g. '"
+        suffix = ": int'"
+
+        message = Slice[byte]{}
+        message.extend(state.allocator, Slice[byte]{ptr = prefix, len = strlen(prefix)})
+        for i = 0; i < stmt.names.len; i++:
+            if i > 0:
+                message.extend(state.allocator, Slice[byte]{ptr = ", ", len = 2})
+            message.extend(state.allocator, Slice[byte]{ptr = stmt.names.ptr[i], len = strlen(stmt.names.ptr[i])})
+        message.extend(state.allocator, Slice[byte]{ptr = suffix, len = strlen(suffix)})
+        message.append(state.allocator, '\0')
+
+        expected_got_error(state, message.ptr)
+        return AstStatement{kind = AstStatementKind.Error}
+    state.token++
+
+    stmt.type = state.allocator.alloc(sizeof(*stmt.type))
+    *stmt.type = AstType{kind = AstTypeKind.Error}  # TODO: actually parse type
+    skip_to_end_of_line(&state.token)
+    return stmt
+
+
 def parse_import(state: ParserState*) -> AstStatement:
     assert state.token.is_keyword("import")
     state.token++
     stmt = AstStatement{kind = AstStatementKind.Def}
 
     if state.token.kind != TokenKind.String:
+        # TODO: test this error
         expected_got_error(state, "a string to specify the file name")
         return AstStatement{kind = AstStatementKind.Error}
     stmt.path = parse_string(state)
@@ -207,13 +258,18 @@ def parse_oneline_statement(state: ParserState*, its_supposed_to_be_the_whole_li
                 return parse_pass(state)
             if state.token.is_keyword("return"):
                 return parse_return(state)
+        case TokenKind.Name:
+            if state.token[1].is_operator(",") or state.token[1].is_operator(":"):
+                return parse_names_and_type(state)
         case _:
             pass
 
     # If we get here, we couldn't parse it at all.
     if its_supposed_to_be_the_whole_line:
+        # TODO: test this error
         skip_to_end_of_line_with_error(state, "not a valid statement")
     else:
+        # TODO: test this error
         error1(state, "not a valid statement")
         state.token++
     return AstStatement{kind = AstStatementKind.Error}
@@ -273,6 +329,7 @@ def parse_statement(state: ParserState*) -> AstStatement:
 
 
 def parse_colon_before_indented_body(state: ParserState*) -> None:
+    # TODO: test this error
     if skip_to_op_with_error(state, ":", "unexpected code before ':'"):
         state.token++
         # TODO: test this error
@@ -345,7 +402,7 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
 
 # quick and dirty test
 def main() -> int:
-    code = "def foo() -> None:\n    "
+    code = "x, y"
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}
