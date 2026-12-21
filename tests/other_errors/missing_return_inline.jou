@@ -7,21 +7,9 @@ def foo(n: int) -> int:
 def nested(n: int) -> int:
     return foo(n)
 
-@inline
-def baz() -> int:
-    a = 123
-
 @public  # avoid unused function warning, can't actually run this function
 def caller(n: int) -> None:
-    foo(n)  # Warning: inlined function 'foo' doesn't seem to return a value in all cases
-    foo(n)  # Warning: inlined function 'foo' doesn't seem to return a value in all cases
-
-    nested(n)  # Warning: inlined function 'foo' doesn't seem to return a value in all cases
-    nested(n)  # Warning: inlined function 'foo' doesn't seem to return a value in all cases
-
-    # Just one error here, because compiler stops at first error
-    baz()  # Error: inlined function 'baz' must return a value, because it is defined with '-> int'
-    baz()
+    nested(n)  # Error: inlined function 'foo' doesn't return a value in all cases
 
 def main() -> int:
     return 0
