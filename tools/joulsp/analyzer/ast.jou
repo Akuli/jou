@@ -63,7 +63,7 @@ class AstType:
     value_type: AstType*        # Pointer, ArrayOrGeneric (if array)
     array_size: AstExpression*  # ArrayOrGeneric (if array)
 
-    def print(self, level: int) -> None:
+    def print(self, level: int) -> None:  # TODO(Jou): default value level=0
         debug_print(level, "kind", AST_TYPE_KIND_NAMES[self.kind as int])
         if self.name != NULL:
             debug_print(level, "name", self.name)
@@ -87,12 +87,13 @@ class AstNameType:
     name: byte*
     type: AstType
 
-    def print(self, level: int) -> None:
+    def print(self, level: int) -> None:  # TODO(Jou): default value level=0
         debug_print(level, "name", self.name)
         debug_print(level, "type", NULL)
         self.type.print(level + 1)
 
 
+@public
 enum AstExpressionKind:
     Error           # meaning: error message has been shown, just try to avoid producing more
     Variable        # foo
@@ -108,6 +109,7 @@ global AST_EXPRESSION_KIND_NAMES: byte*[enum_count(AstExpressionKind)] = [
     "Call",
 ]
 
+@public
 class AstExpression:
     kind: AstExpressionKind
 
@@ -124,7 +126,7 @@ class AstExpression:
     function: AstExpression*
     args: Slice[AstExpression]
 
-    def print(self, level: int) -> None:
+    def print(self, level: int) -> None:  # TODO(Jou): default value level=0
         s: byte[100]
 
         debug_print(level, "kind", AST_EXPRESSION_KIND_NAMES[self.kind as int])
@@ -148,21 +150,27 @@ class AstExpression:
             self.args.ptr[i].print(level + 1)
 
 
+@public
 enum AstStatementKind:
+    Error           # meaning: error message has been shown, just try to avoid producing more
     Declare
     Def
     ExpressionStatement  # Evaluate an expression. Discard the result.
     Call
     Return
+    Pass
 
 global AST_STATEMENT_KIND_NAMES: byte*[enum_count(AstStatementKind)] = [
+    "Error",
     "Declare",
     "Def",
     "ExpressionStatement",
     "Call",
     "Return",
+    "Pass",
 ]
 
+@public
 class AstStatement:
     kind: AstStatementKind
 
@@ -184,7 +192,7 @@ class AstStatement:
     # Return
     return_value: AstExpression*
 
-    def print(self, level: int) -> None:
+    def print(self, level: int) -> None:  # TODO(Jou): default value level=0
         s: byte[100]
 
         debug_print(level, "kind", AST_STATEMENT_KIND_NAMES[self.kind as int])
@@ -216,11 +224,12 @@ class AstStatement:
             self.args.ptr[i].print(level + 1)
 
 
+@public
 class Ast:
     body: Slice[AstStatement]
-    # TODO: parse errors
 
-    def print(self, level: int) -> None:
+    @public
+    def print(self, level: int) -> None:  # TODO(Jou): default value level=0
         debug_print(level, "AST", NULL)
         level++
 

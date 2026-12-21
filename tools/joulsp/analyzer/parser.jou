@@ -1,0 +1,280 @@
+import "stdlib/assert.jou"
+import "stdlib/intnative.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+
+import "../allocator.jou"
+import "../big_buffer.jou"
+import "./token.jou"
+import "./ast.jou"
+import "./diagnostics.jou"
+import "./tokenizer.jou"
+
+
+class ParserState:
+    dc: DiagnosticsCollector*
+    token: Token*  # pointer to array of tokens terminated by end of file token
+    allocator: Allocator*  # used to allocate each AST node and such
+    indent_level: int
+
+
+def error(state: ParserState*, start: Token*, end: Token*, text: byte*) -> None:
+    assert start <= end
+    if start == end:
+        return
+
+    # If any of the tokens is an error token, some error has been shown already
+    for t = start; t < end; t++:
+        if t.kind == TokenKind.Error:
+            return
+
+    slice = Slice[byte]{ptr = start.slice.ptr}
+    slice.set_end(end[-1].slice.end())
+    state.dc.add_error(slice, text)
+
+def error1(state: ParserState*, text: byte*) -> None:
+    error(state, &state.token[0], &state.token[1], text)
+
+
+# To avoid going beyond the tokens, it's important that all skip_...()
+# functions check for EndOfFile.
+def skip_to_end_of_line(t: Token**) -> None:
+    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline:
+        ++*t
+
+def skip_to_op(t: Token**, op: byte*) -> None:
+    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline and not (*t).is_operator(op):
+        ++*t
+
+# TODO(Jou): some better way to handle this?
+def skip_to_op2(t: Token**, op1: byte*, op2: byte*) -> None:
+    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline and not (*t).is_operator(op1) and not (*t).is_operator(op2):
+        ++*t
+
+
+def skip_to_end_of_line_with_error(state: ParserState*, text: byte*) -> None:
+    save = state.token
+    skip_to_end_of_line(&state.token)
+    error(state, save, state.token, text)
+
+# Return values:
+#
+#   True: operator was found (perhaps after skipping some tokens and adding error to them)
+#   False: no such operator on this line of code, nothing was done
+def skip_to_op_with_error(state: ParserState*, op: byte*, text: byte*) -> bool:
+    t = state.token
+    skip_to_op(&t, op)
+    if not t.is_operator(op):
+        return False
+    error(state, state.token, t, text)
+    state.token = t
+    return True
+
+
+def expected_got_error(state: ParserState*, expected: byte*) -> None:
+    got: byte[200]
+    match state.token.kind:
+        case TokenKind.Error:
+            return  # an error has been added already when tokenizing
+        case TokenKind.EndOfFile:
+            got = "end of file"
+        case TokenKind.Byte:
+            got = "a byte literal"
+        case TokenKind.Integer:
+            got = "an integer"
+        case TokenKind.Double:
+            got = "a double constant"
+        case TokenKind.String:
+            got = "a string"
+        case TokenKind.Name:
+            snprintf(got, sizeof(got), "a variable name '%.*s'", state.token.slice.len as int, state.token.slice.ptr)
+        case TokenKind.Keyword:
+            snprintf(got, sizeof(got), "the '%.*s' keyword", state.token.slice.len as int, state.token.slice.ptr)
+        case TokenKind.Decorator:
+            got = "a decorator"
+        case TokenKind.Newline:
+            got = "end of line"
+        case TokenKind.Indent:
+            got = "indentation"
+        case TokenKind.Operator:
+            snprintf(got, sizeof(got), "'%.*s'", state.token.slice.len as int, state.token.slice.ptr)
+
+    snprintf(big_buffer, sizeof(big_buffer), "expected %s, got %s", expected, got)
+    error1(state, big_buffer)
+
+
+# name(arg1: type1, arg2: type2) -> returntype
+def parse_signature(state: ParserState*, out: AstStatement*) -> None:
+    # Anything with a signature always has a return type, set it to error for now
+    out.return_type = state.allocator.alloc(sizeof(*out.return_type))
+    *out.return_type = AstType{kind = AstTypeKind.Error}
+
+    assert out.name == NULL  # be prepared to handle this elsewhere...
+
+    if state.token.kind == TokenKind.Name:
+        out.name = (state.token++).source_string(state.allocator)
+    else:
+        # TODO: test this error
+        expected_got_error(state, "a function name")
+
+        # Looks pretty bad, let's see if there's anything salvageable here
+        skip_to_op2(&state.token, "(", "->")
+        if not state.token.is_operator("(") and not state.token.is_operator("->"):
+            # Nope, it's very broken, like "def" on a line of its own and that's it
+            # TODO: test the various stages of typing a valid definition
+            return
+
+    # Find the '('. Ideally it would be just after the function name, but
+    # if there's some junk in between, let's try to handle that too.
+    # TODO: test this error
+    if skip_to_op_with_error(state, "(", "unexpected code between function name and parameters"):
+        # Let's try to parse the parameters
+        state.token++
+        while not state.token.is_operator(")"):
+            # TODO: parse parameter properly
+            skip_to_op2(&state.token, ",", ")")
+
+            if not state.token.is_operator(","):
+                break
+            state.token++
+
+        if state.token.is_operator(")"):
+            state.token++
+        else:
+            # TODO: test this error
+            expected_got_error(state, "a ')' to end the function parameters")
+    else:
+        # TODO: test this error
+        error1(state, "missing '(' after function name")
+
+    # TODO: test this error
+    if skip_to_op_with_error(state, "->", "unexpected code before '->' and return type"):
+        state.token++
+        # TODO: parse type properly
+        skip_to_op(&state.token, ":")
+    else:
+        # TODO: test this error
+        error1(state, "return type must be specified with '->', or with '-> None' if the function doesn't return anything")
+
+
+def parse_def(state: ParserState*) -> AstStatement:
+    assert state.token.is_keyword("def")
+    state.token++
+
+    stmt = AstStatement{kind = AstStatementKind.Def}
+    parse_signature(state, &stmt)
+    stmt.body = parse_indented_body(state)
+    return stmt
+
+
+def parse_oneline_statement(state: ParserState*) -> AstStatement:
+    stmt = AstStatement{kind = AstStatementKind.Error}
+
+    match state.token.kind:
+        case TokenKind.Keyword:
+            if state.token.is_keyword("pass"):
+                state.token++
+                return AstStatement{kind = AstStatementKind.Pass}
+            if state.token.is_keyword("return"):
+                state.token++
+                # TODO: actually parse the return value
+                skip_to_end_of_line(&state.token)
+                ret: AstExpression* = state.allocator.alloc(sizeof(*ret))
+                *ret = AstExpression{kind = AstExpressionKind.Error}
+                return AstStatement{kind = AstStatementKind.Return, return_value = ret}
+        case _:
+            pass
+
+    skip_to_end_of_line_with_error(state, "not a valid statement")
+    return AstStatement{kind = AstStatementKind.Error}
+
+
+def parse_statement(state: ParserState*) -> AstStatement:
+    match state.token.kind:
+        case TokenKind.Keyword:
+            if state.token.is_keyword("def"):
+                return parse_def(state)
+        case _:
+            pass
+
+    stmt = parse_oneline_statement(state)
+
+    # TODO: test this error
+    skip_to_end_of_line_with_error(state, "unexpected code at end of line")
+
+    # This handles files that end without a trailing newline
+    if state.token.kind == TokenKind.Newline:
+        state.token++
+
+    return stmt
+
+
+def parse_indented_body(state: ParserState*) -> Slice[AstStatement]:
+    if skip_to_op_with_error(state, ":", "unexpected code before ':'"):
+        state.token++
+        # TODO: test this error
+        skip_to_end_of_line_with_error(state, "there cannot be code after ':' on the same line, put it on the next line instead")
+    elif state.token.kind == TokenKind.Newline:
+        # TODO: test this
+        error1(state, "missing ':'")
+    else:
+        # TODO: test this
+        skip_to_end_of_line_with_error(state, "there should be ':' followed by a new line with more indentation")
+
+    assert state.token.kind == TokenKind.Newline or state.token.kind == TokenKind.EndOfFile
+    first_line_end = state.token
+    if state.token.kind == TokenKind.Newline:
+        state.token++
+
+    old_indent_level = state.indent_level
+    state.indent_level += 4
+
+    result = Slice[AstStatement]{}
+    while state.token.kind == TokenKind.Indent and state.token.slice.len > old_indent_level:
+        if state.token.slice.len != state.indent_level:
+            error1(state, "indentation must be a multiple of 4 spaces")
+        state.token++
+
+        result.append(state.allocator, parse_statement(state))
+        assert state.indent_level == old_indent_level + 4  # If this fails, you forgot to restore it somewhere
+
+    if result.len == 0:
+        state.dc.add_error(first_line_end.slice, "the next line of code after this should be indented")
+
+    state.indent_level = old_indent_level
+    return result
+
+
+def parse_file(state: ParserState*) -> Ast:
+    ast = Ast{}
+
+    while state.token.kind != TokenKind.EndOfFile:
+        ast.body.append(state.allocator, parse_statement(state))
+
+    return ast
+
+
+def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -> Ast:
+    temp_allocator = Allocator{}
+    tokens = tokenize(code, dc, allocator)
+
+    state = ParserState{dc = dc, token = tokens, allocator = allocator}
+    ast = parse_file(&state)
+
+    temp_allocator.free_everything()
+    return ast
+
+
+# quick and dirty test
+def main() -> int:
+    code = "def func(x: int) -> None:\n    pass\ndef main() -> int:\n   #a \n    return 0"
+
+    allocator = Allocator{}
+    diagnostics = Slice[Diagnostic]{}
+    dc = DiagnosticsCollector{allocator = &allocator, file_content_start = code, out = &diagnostics}
+
+    ast = parse(Slice[byte]{ptr = code, len = strlen(code)}, &dc, &allocator)
+    ast.print(0)
+    dc.print()
+
+    return 0

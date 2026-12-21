@@ -1,4 +1,5 @@
 import "stdlib/str.jou"
+import "stdlib/mem.jou"
 import "stdlib/io.jou"
 
 import "../allocator.jou"
@@ -26,7 +27,6 @@ enum TokenKind:
     Decorator   # @public
     Newline
     Indent
-    Dedent
     Operator    # + - * / . : ( ) -> and many others
 
 global TOKEN_KIND_NAMES: byte*[enum_count(TokenKind)] = [
@@ -41,7 +41,6 @@ global TOKEN_KIND_NAMES: byte*[enum_count(TokenKind)] = [
     "Decorator",
     "Newline",
     "Indent",
-    "Dedent",
     "Operator",
 ]
 
@@ -50,6 +49,13 @@ global TOKEN_KIND_NAMES: byte*[enum_count(TokenKind)] = [
 class Token:
     kind: TokenKind
     slice: Slice[byte]
+
+    @public
+    def source_string(self, allocator: Allocator*) -> byte*:
+        result: byte* = allocator.alloc(self.slice.len + 1)
+        memcpy(result, self.slice.ptr, self.slice.len)
+        result[self.slice.len] = '\0'
+        return result
 
     @public
     def debug_string(self) -> byte[100]:
@@ -61,6 +67,12 @@ class Token:
     def print(self) -> None:
         s = self.debug_string()
         fprintf(get_stderr(), "%s\n", s)
+
+    @public
+    @inline
+    def is_keyword(self, s: byte*) -> bool:
+        # TODO: would something be measurably faster without strlen()?
+        return self.kind == TokenKind.Keyword and self.slice.len == strlen(s) and starts_with(self.slice.ptr, s)
 
     @public
     @inline
