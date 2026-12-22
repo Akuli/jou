@@ -115,6 +115,9 @@ elif NETBSD:
 elif MACOS:
     assert not IS_32BIT
 
+    # The header file is hard to find and it contains many variants of the struct.
+    # It's at least here: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/stat.h
+    # I'm not sure which thing stat() actually uses.
     @public
     class Stat:
         padding1: byte[48]
@@ -122,7 +125,10 @@ elif MACOS:
         st_mtim_nsec: int64
         padding2: byte[32]
         st_size: int64
-        padding3: byte[200]  # plenty, the entire struct is 152 bytes
+        padding3: byte[200]
+
+    @public
+    declare stat(pathname: byte*, st: Stat*) -> int
 
 else:
     assert False  # unsupported platform
