@@ -58,6 +58,10 @@ if WINDOWS:
         # Each tick is 100 nanoseconds. Each second is 10_000_000 ticks.
         ticks = ((data.ftLastWriteTime[1] as int64) << 32) | data.ftLastWriteTime[0]
 
+        # Make it so that 0 means beginning of 1970 (Unix epoch), not 1601 (Windows FILETIME)
+        # The offset is exactly 134774 days.
+        ticks -= 116444736000000000
+
         *st = Stat{
             st_size = ((data.nFileSizeHigh as int64) << 32) | data.nFileSizeLow,
             st_mtim_sec = ticks // 10_000_000,
