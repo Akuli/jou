@@ -33,6 +33,8 @@ if WINDOWS:
     class Stat:
         st_size: int64
         # The timestamp comes out as being since start of the year 1601, not unix epoch.
+        # In other words, st_mtim_sec is off by exactly 134774 days.
+        #
         # Windows is amazing right?...
         st_mtim_sec: int64
         st_mtim_nsec: int64  # always divisible by 100 because windows
@@ -45,9 +47,8 @@ if WINDOWS:
         if (wpath as intnative) % 2 == 1:
             wpath = &big_buffer[1] as uint16*
 
-        wpath = string_to_windows(pathname, wpath, (sizeof(big_buffer) // 2) - 1)
+        string_to_windows(pathname, wpath, (sizeof(big_buffer) // 2) - 1)
         ret = GetFileAttributesExW(wpath, GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, &data)
-        free(wpath)
 
         if ret == 0:
             # FIXME: Ideally there would be a way to get the actual GetLastError().
