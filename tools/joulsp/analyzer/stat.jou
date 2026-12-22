@@ -112,5 +112,17 @@ elif NETBSD:
     def stat(pathname: byte*, st: Stat*) -> int:
         return __stat50(pathname, st)
 
+elif MACOS:
+    assert not IS_32BIT
+
+    @public
+    class Stat:
+        padding1: byte[48]
+        st_mtim_sec: int64
+        st_mtim_nsec: int64
+        padding2: byte[32]
+        st_size: int64
+        padding3: byte[200]  # plenty, the entire struct is 152 bytes
+
 else:
     assert False  # unsupported platform
