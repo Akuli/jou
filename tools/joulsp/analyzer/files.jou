@@ -84,15 +84,12 @@ def find_or_create_analyzer_file(state: AnalyzerState*, path: byte*) -> Analyzer
 def simple_stat(state: AnalyzerState*, path: byte*, size: int64*, mtime_ns: int64*) -> byte*:
     error: byte* = NULL
 
-    if WINDOWS:
-        assert False  # TODO
+    st: Stat
+    if stat(path, &st) == 0:
+        *size = st.st_size
+        *mtime_ns = st.st_mtim_sec * (1_000_000_000 as int64) + st.st_mtim_nsec
     else:
-        st: Stat
-        if stat(path, &st) == 0:
-            *size = st.st_size
-            *mtime_ns = st.st_mtim_sec * (1_000_000_000 as int64) + st.st_mtim_nsec
-        else:
-            error = strerror(get_errno())
+        error = strerror(get_errno())
 
     if state.debug_prints:
         if error == NULL:
