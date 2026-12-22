@@ -12,8 +12,13 @@ case $arch in
         qemu=kvm
         sha256=1bb2acdbf162e34648f795d8fb8280f9750d2d4510ffa63fb014df2092fd7f3c
         ;;
+    i386)
+        qemu=kvm
+        # TODO: Replace with the verified SHA256 of the i386 image.
+        sha256=0000000000000000000000000000000000000000000000000000000000000000
+        ;;
     *)
-        echo "$0: Unsupported architecture '$arch' (must be amd64)"
+        echo "$0: Unsupported architecture '$arch' (must be amd64 or i386)"
         exit 2
 esac
 
