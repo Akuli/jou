@@ -10,13 +10,13 @@ if not WINDOWS:
 declare usleep(useconds: uint32) -> int
 
 def mtime_ns(path: byte*) -> int64:
-    st: Stat
+    st: Stat = Stat{}
     ret = stat(path, &st)
     assert ret == 0
     return st.st_mtim_sec * 1_000_000_000 + st.st_mtim_nsec
 
 def size(path: byte*) -> int64:
-    st: Stat
+    st: Stat = Stat{}
     ret = stat(path, &st)
     assert ret == 0
     return st.st_size
