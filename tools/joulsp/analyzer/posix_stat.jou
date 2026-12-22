@@ -1,9 +1,71 @@
 # TODO: move to stdlib?
 
-import "stdlib/assert.jou"
-import "stdlib/io.jou"
+if WINDOWS:
+    import "stdlib/utf8.jou"
+    import "stdlib/errno.jou"
+    import "stdlib/intnative.jou"
+    import "stdlib/mem.jou"
+    import "../big_buffer.jou"
 
-if LINUX and IS_32BIT:
+    # TODO: move to stdlib
+    class WIN32_FILE_ATTRIBUTE_DATA:
+        dwFileAttributes: uint32
+        ftCreationTime: uint32[2]  # TODO: actually FILETIME
+        ftLastAccessTime: uint32[2]  # TODO: actually FILETIME
+        ftLastWriteTime: uint32[2]  # TODO: actually FILETIME
+        nFileSizeHigh: uint32
+        nFileSizeLow: uint32
+
+    # TODO: move to stdlib
+    enum GET_FILEEX_INFO_LEVELS:
+        GetFileExInfoStandard
+        GetFileExMaxInfoLevel
+
+    # TODO: move to stdlib
+    declare GetFileAttributesExW(
+        lpFileName: uint16*,
+        fInfoLevelId: GET_FILEEX_INFO_LEVELS,
+        lpFileInformation: WIN32_FILE_ATTRIBUTE_DATA*,
+    ) -> int
+
+    # Wrap it up into a crappy compatibility thing
+    @public
+    class Stat:
+        st_size: int64
+        # The timestamp comes out as being since start of the year 1601, not unix epoch.
+        # Windows is amazing right?...
+        st_mtim_sec: int64
+        st_mtim_nsec: int64  # always divisible by 100 because windows
+
+    @public
+    def stat(pathname: byte*, st: Stat*) -> int:
+        data: WIN32_FILE_ATTRIBUTE_DATA
+
+        wpath = &big_buffer[0] as uint16*
+        if (wpath as intnative) % 2 == 1:
+            wpath = &big_buffer[1] as uint16*
+
+        wpath = string_to_windows(pathname, wpath, (sizeof(big_buffer) // 2) - 1)
+        ret = GetFileAttributesExW(wpath, GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, &data)
+        free(wpath)
+
+        if ret == 0:
+            # FIXME: Ideally there would be a way to get the actual GetLastError().
+            # They are not the same numbers as errno values. Of course.
+            set_errno(2)
+            return -1
+
+        # Each tick is 100 nanoseconds. Each second is 10_000_000 ticks.
+        ticks = ((data.ftLastWriteTime[1] as int64) << 32) | data.ftLastWriteTime[0]
+
+        *st = Stat{
+            st_size = ((data.nFileSizeHigh as int64) << 32) | data.nFileSizeLow,
+            st_mtim_sec = ticks // 10_000_000,
+            st_mtim_nsec = 100*(ticks % 10_000_000),
+        }
+        return 0
+
+elif LINUX and IS_32BIT:
     @public
     class Stat:
         padding1: byte[44]
@@ -14,7 +76,7 @@ if LINUX and IS_32BIT:
         padding3: byte[200]  # plenty, the entire struct is 144 bytes
 
     @public
-    declare stat(pathname: byte*, statbuf: Stat*) -> int
+    declare stat(pathname: byte*, st: Stat*) -> int
 
 elif LINUX and not IS_32BIT:
     @public
@@ -27,7 +89,7 @@ elif LINUX and not IS_32BIT:
         padding3: byte[200]  # plenty, on my system the entire struct is only 144 bytes
 
     @public
-    declare stat(pathname: byte*, statbuf: Stat*) -> int
+    declare stat(pathname: byte*, st: Stat*) -> int
 
 elif NETBSD:
     @public
@@ -40,21 +102,11 @@ elif NETBSD:
         padding3: byte[200]  # plenty, the entire struct is 152 bytes
 
     # TODO(Jou): @rename decorator
-    declare __stat50(pathname: byte*, statbuf: Stat*) -> int
+    declare __stat50(pathname: byte*, st: Stat*) -> int
 
     @public
-    def stat(pathname: byte*, statbuf: Stat*) -> int:
+    def stat(pathname: byte*, st: Stat*) -> int:
         return __stat50(pathname, statbuf)
 
 else:
     assert False  # unsupported platform
-
-
-# simple demo:  jou posix_stat.jou
-def main() -> int:
-    sb: Stat
-    ret = stat("posix_stat.jou", &sb)
-    assert ret == 0
-    printf("mtim = %lld, %d\n", sb.st_mtim_sec, sb.st_mtim_nsec)
-    printf("st_size = %lld\n", sb.st_size)
-    return 0

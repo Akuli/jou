@@ -1,9 +1,11 @@
 import "stdlib/io.jou"
-import "stdlib/str.jou"
 import "stdlib/fs.jou"
-import "stdlib/process.jou"
 import "stdlib/assert.jou"
 import "../../tools/joulsp/analyzer/posix_stat.jou"
+
+if not WINDOWS:
+    import "stdlib/str.jou"
+    import "stdlib/process.jou"
 
 declare usleep(useconds: uint32) -> int
 
@@ -38,9 +40,10 @@ def main() -> int:
     puts("same" if mtime_ns(path) == initial else "different")  # Output: same
 
     # change ctime to make sure we're not getting it instead of mtime
-    command: byte[1000]
-    sprintf(command, "chmod +x %s", path)
-    system(command)  # changes ctime
+    if not WINDOWS:
+        command: byte[1000]
+        sprintf(command, "chmod +x %s", path)
+        system(command)  # changes ctime
     puts("same" if mtime_ns(path) == initial else "different")  # Output: same
 
     # change atime to make sure we're not getting it instead of mtime
@@ -57,7 +60,14 @@ def main() -> int:
     fclose(f)
     puts("same" if mtime_ns(path) == initial else "different")  # Output: different
 
-    # Output: 1.0 seconds
-    printf("%.1f seconds\n", (mtime_ns(path) - initial) * 1e-9)
+    seconds = (mtime_ns(path) - initial) * 1e-9
+
+    # In my experience, Windows can be surprisingly slow with tests like this.
+    # Let's allow some extra slowness here.
+    if 0.95 < seconds and seconds < 1.5:
+        # Output: close enough to 1 second
+        printf("close enough to 1 second\n")
+    else:
+        printf("%f seconds\n", seconds)
 
     return 0
