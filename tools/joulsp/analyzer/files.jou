@@ -281,8 +281,9 @@ def apply_change_to_analyzer_file_content(
     assert file.content[file.size] == '\0'
     assert file.content_capacity >= file.size + 1
 
-    old_size = file.size
-    new_size = file.size - old_len + new.len
+    old_size: int64 = file.size
+    new_size: int64 = file.size - old_len + new.len
+
     if new_size + 1 > file.content_capacity:
         assert new_size > old_size
         assert new.len > old_len
@@ -299,7 +300,7 @@ def apply_change_to_analyzer_file_content(
 
         memcpy(temp_buf, file.content, (old_size as intnative) + 1)  # +1 to preserve '\0'
 
-        file.content_capacity = 2*(new_size + 1)
+        file.content_capacity = 2*((new_size as intnative) + 1)
         file.allocator.reset(file.allocator_checkpoint)
         file.content = file.allocator.alloc(file.content_capacity)
 
@@ -311,7 +312,7 @@ def apply_change_to_analyzer_file_content(
     memmove(
         &file.content[offset + new.len],
         &file.content[offset + old_len],
-        old_size - (offset + old_len) + 1,  # +1 to preserve '\0'
+        (old_size as intnative) - (offset + old_len) + 1,  # +1 to preserve '\0'
     )
 
     # Put new data to its place
