@@ -9,6 +9,23 @@ assert WINDOWS
 #   3. Constants
 
 
+# Represents the number of 100 nanosecond ticks since start of the year 1601.
+#
+# Why 100ns and why 1601? Because Windows is funny.
+#
+# Cannot be a Jou int64 or uint64, because for historical reasons, this doesn't
+# align like a 64-bit number. For example, placing uint32 and FILETIME into a
+# class puts the FILETIME at offset 4.
+@public
+class FILETIME:
+    dwLowDateTime: uint32
+    dwHighDateTime: uint32
+
+@public
+enum GET_FILEEX_INFO_LEVELS:
+    GetFileExInfoStandard
+    GetFileExMaxInfoLevel
+
 @public
 class OVERLAPPED:
     Internal: intnative
@@ -47,11 +64,20 @@ class STARTUPINFOW:
     hStdError: intnative
 
 @public
+class WIN32_FILE_ATTRIBUTE_DATA:
+    dwFileAttributes: uint32
+    ftCreationTime: FILETIME
+    ftLastAccessTime: FILETIME
+    ftLastWriteTime: FILETIME
+    nFileSizeHigh: uint32
+    nFileSizeLow: uint32
+
+@public
 class WIN32_FIND_DATAW:
     dwFileAttributes: uint32
-    ftCreationTime: uint32[2]  # TODO: actually FILETIME
-    ftLastAccessTime: uint32[2]  # TODO: actually FILETIME
-    ftLastWriteTime: uint32[2]  # TODO: actually FILETIME
+    ftCreationTime: FILETIME
+    ftLastAccessTime: FILETIME
+    ftLastWriteTime: FILETIME
     nFileSizeHigh: uint32
     nFileSizeLow: uint32
     dwReserved0: uint32
@@ -128,6 +154,18 @@ declare GetEnvironmentVariableA(lpName: byte*, lpBuffer: byte*, nSize: uint32) -
 declare GetEnvironmentVariableW(lpName: uint16*, lpBuffer: uint16*, nSize: uint32) -> uint32
 @public
 declare GetExitCodeProcess(hProcess: intnative, lpExitCode: uint32*) -> int
+@public
+declare GetFileAttributesExA(
+    lpFileName: byte*,
+    fInfoLevelId: GET_FILEEX_INFO_LEVELS,
+    lpFileInformation: WIN32_FILE_ATTRIBUTE_DATA*,
+) -> int
+@public
+declare GetFileAttributesExW(
+    lpFileName: uint16*,
+    fInfoLevelId: GET_FILEEX_INFO_LEVELS,
+    lpFileInformation: WIN32_FILE_ATTRIBUTE_DATA*,
+) -> int
 @public
 declare GetLastError() -> uint32
 @public
