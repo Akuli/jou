@@ -9,6 +9,16 @@ import "stdlib/str.jou"
 import "stdlib/io.jou"
 import "stdlib/process.jou"
 
+
+def joutest(args: byte*) -> None:
+    # TODO(joutest): add the thing to PATH on all platforms?
+    exe = "..\\..\\..\\..\\joutest.exe" if WINDOWS else "joutest"
+
+    full_command: byte[1000]
+    snprintf(full_command, sizeof(full_command), "%s -j1 --no-colors %s", exe, args)
+    system(full_command)
+
+
 def main() -> int:
     # Make sure that current working directory is set properly!!
     # Otherwise this script could act like a fork bomb.
@@ -26,7 +36,7 @@ def main() -> int:
     # Output:
     # Output:
     # Output: 2 succeeded
-    system("joutest -vj1 --no-colors --not baz")
+    joutest("-v --not baz")
 
     # Output: run: jou bar.jou
     # Output:  ok  jou bar.jou
@@ -35,7 +45,7 @@ def main() -> int:
     # Output:
     # Output:
     # Output: 2 succeeded
-    system("joutest -vj1 --no-colors --not baz1 --not foo")
+    joutest("-v --not baz1 --not foo")
 
     # Output: run: jou foo.jou
     # Output:  ok  jou foo.jou
@@ -44,7 +54,7 @@ def main() -> int:
     # Output:
     # Output:
     # Output: 2 succeeded
-    system("joutest -vj1 --no-colors foo baz --not baz2")
+    joutest("-v foo baz --not baz2")
 
     # Order doesn't matter
     #
@@ -55,7 +65,7 @@ def main() -> int:
     # Output:
     # Output:
     # Output: 2 succeeded
-    system("joutest -vj1 --no-colors --not baz2 baz foo")
+    joutest("-v --not baz2 baz foo")
 
     # Weird command, but not wrong. The baz2 does nothing because anything
     # including baz is blocked.
@@ -65,6 +75,6 @@ def main() -> int:
     # Output:
     # Output:
     # Output: 1 succeeded
-    system("joutest -vj1 --no-colors foo --not baz baz2")
+    joutest("-v foo --not baz baz2")
 
     return 0
