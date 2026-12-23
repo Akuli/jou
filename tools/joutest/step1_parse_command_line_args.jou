@@ -45,19 +45,16 @@ def print_help(argv0: byte*) -> None:
     printf("or more FILTERs as a substring.\n")
     printf("\n")
     printf("Options:\n")
-    printf("  -v / --verbose            show more output than by default\n")
-    printf("  --no-colors               do not print with colors\n")
-    printf("  -j1/-j2/-j3/...           how many tests to run in parallel (default = number\n")
-    printf("                            of CPU cores)\n")
-    printf("  --lf / --last-failed      only run tests that failed or were not present in\n")
-    printf("                            the previous test run (useful in large projects)\n")
-    printf("  -x                        if a test fails, skip the remaining tests\n")
-    printf("  --not foo                 silently skip tests whose file path contains \"foo\"\n")
-    printf("                            as a substring (may be repeated)\n")
-    printf("  --skip-if-contains \"...\"  skip tests where the file (or markdown code block)\n")
-    printf("                            contains the given string (may be repeated)\n")
+    printf("  -v / --verbose        show more output than by default\n")
+    printf("  --no-colors           do not print with colors\n")
+    printf("  -j1/-j2/-j3/...       how many tests to run in parallel (default = number of CPU cores)\n")
+    printf("  --lf / --last-failed  only run tests that failed or were not present in the previous test run (useful in large projects)\n")
+    printf("  -x                    if a test fails, skip the remaining tests\n")
+    printf("  --contains \"...\"    just like the FILTER arguments, but looks at file content (or markdown code block) instead of path\n")
+    printf("  --not foo             silently skip tests whose file path contains \"foo\" as a substring (may be repeated)\n")
+    printf("  --not-contains foo    silently skip tests where the file content (or markdown code block) has \"foo\" as a substring (may be repeated)\n")
     printf("  --jou \"...\"               what to use instead of \"jou\" in the default command\n")
-    printf("                            (example: --jou=\"jou -O3\")\n")
+    printf("                        (example: --jou=\"jou -O3\")\n")
 
 
 @public
@@ -91,11 +88,23 @@ def step1_parse_command_line_args(argc: int, argv: byte**) -> CommandLineArgs:
             case "-x":
                 args.stop_on_first_error = True
             case "--not":
-                string = parser.take_value()
-                if string == NULL:
-                    fprintf(get_stderr(), "%s: after --not, you must specify what tests not to run (try --help)\n", argv[0])
+                s = parser.take_value()
+                if s == NULL:
+                    fprintf(get_stderr(), "%s: you need to specify a string after --not (try --help)\n", argv[0])
                     exit(2)
-                args.not_filter_strings.append(string)
+                args.not_filters.append(Filter{kind = FilterKind.Path, string = s})
+            case "--contains":
+                s = parser.take_value()
+                if s == NULL:
+                    fprintf(get_stderr(), "%s: you need to specify a string after --contains (try --help)\n", argv[0])
+                    exit(2)
+                args.filters.append(Filter{kind = FilterKind.Content, string = s})
+            case "--not-contains":
+                s = parser.take_value()
+                if s == NULL:
+                    fprintf(get_stderr(), "%s: you need to specify a string after --not-contains (try --help)\n", argv[0])
+                    exit(2)
+                args.not_filters.append(Filter{kind = FilterKind.Content, string = s})
             case "--jou":
                 s = parser.take_value()
                 if s == NULL:
@@ -111,14 +120,8 @@ def step1_parse_command_line_args(argc: int, argv: byte**) -> CommandLineArgs:
                 if args.jou_command.len == 0:
                     fprintf(get_stderr(), "%s: --jou cannot be empty (try --help)\n", argv[0])
                     exit(2)
-            case "--skip-if-contains":
-                s = parser.take_value()
-                if s == NULL:
-                    fprintf(get_stderr(), "%s: you need to specify a string after --skip-if-contains (try --help)\n", argv[0])
-                    exit(2)
-                args.skip_if_contains.append(s)
             case "":
-                args.filter_strings.append(parser.take_value())
+                args.filters.append(Filter{kind = FilterKind.Path, string = parser.take_value()})
             case _:
                 fprintf(get_stderr(), "%s: unknown argument \"%s\" (try --help)\n", argv[0], parser.flag)
                 exit(2)
