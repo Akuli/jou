@@ -1,0 +1,304 @@
+import "stdlib/str.jou"
+import "stdlib/io.jou"
+import "stdlib/assert.jou"
+import "stdlib/intnative.jou"
+import "stdlib/json.jou"
+import "stdlib/process.jou"
+import "stdlib/math.jou"
+import "stdlib/mem.jou"
+
+import "../allocator.jou"
+import "../analyzer/files.jou"
+import "../big_buffer.jou"
+import "./fail.jou"
+import "./jsonrpc.jou"
+import "./langserver_state.jou"
+import "./lsp_enums.jou"
+import "./lsp_position.jou"
+import "./uri.jou"
+
+
+# TODO(Jou): this belongs to stdlib/json.jou
+def json_to_int(json: byte*, fallback: int) -> int:
+    # Round-trip through double is fine, because any int fits into a double as is
+    d = json_to_double(json)
+    if isnan(d):
+        return fallback
+    return d as int
+
+
+# TODO(Jou): allow accessing string inside JSON without a stupid heap allocation
+def json_to_fixed_size_string(json: byte*, out: byte*, out_size: intnative) -> bool:
+    assert out_size > 0
+    out[0] = '\0'
+
+    s = json_to_string(json)
+    if s == NULL or strlen(s) >= out_size:
+        return False
+    strcpy(out, s)
+    free(s)
+    return True
+
+
+def id_to_json(jb: JSONBuilder*, id: RequestID) -> None:
+    if id.is_string:
+        jb.string(id.string)
+    else:
+        jb.number(id.number)
+
+
+def handle_initialize(state: LangserverState*, id: RequestID, params_json: byte*) -> None:
+    client_caps = json_get(params_json, "capabilities")
+    if client_caps == NULL:
+        langserver_fail("received initialize without client capabilities")
+    # TODO: use client capabilities for something?
+
+    begin_jsonrpc_message(state)
+
+    id_to_json(state.out.key("id"), id)
+    state.out.key("result").begin_object()
+
+    state.out.key("capabilities").begin_object()
+
+    # It is tempting to use utf-8, but vscode/vscodium only supports UTF-16.
+    state.out.key("positionEncoding").string("utf-16")
+
+    state.out.key("textDocumentSync").begin_object()
+    state.out.key("openClose").boolean(True)
+    # There is a feature that lets you get the whole text content every time it
+    # changes. We don't use it so that --record/--replay files don't become
+    # huge you edit a big file. Performance would probably be fine either way.
+    state.out.key("change").number(TextDocumentSyncKind.Incremental as int)
+    state.out.end_object()
+
+    state.out.end_object()  # capabilities
+    state.out.end_object()  # result
+    end_jsonrpc_message(state, True)
+
+
+def handle_shutdown(state: LangserverState*, id: RequestID) -> None:
+    begin_jsonrpc_message(state)
+    id_to_json(state.out.key("id"), id)
+    state.out.key("result").null()
+    end_jsonrpc_message(state, True)
+
+def handle_exit() -> None:
+    # Spec says that exit status should be 1 if shutdown wasn't used, but we
+    # don't track that because I didn't feel like doing it
+    exit(0)
+
+
+# vscodium likes to send a bunch of $/setTrace requests. We don't use the trace
+# feature, but let's silence the warnings
+def handle_S_setTrace() -> None:
+    pass
+
+
+def handle_textDocument_didOpen(state: LangserverState*, params_json: byte*) -> None:
+    if not json_to_fixed_size_string(json_get(json_get(params_json, "textDocument"), "uri"), big_buffer, sizeof(big_buffer)):
+        langserver_fail("could not read file URI from textDocument/didOpen params")
+    uri_to_path(big_buffer)
+
+    # Track all file types, anything can go into embed_binary_file() or embed_text_file()
+    # TODO: is there a way to ask later what file content is currently?
+    #if not ends_with(big_buffer, ".jou"):
+    #    continue
+
+    file = find_or_create_analyzer_file(&state.analyzer_state, big_buffer)
+    if file.is_open_in_editor:
+        # Buggy editor like porcupine before this bug was fixed in it
+        langserver_warning("received textDocument/didOpen for a file that is already open")
+        # Set file content to empty, will update with didChange soon
+        set_analyzer_file_content(&state.analyzer_state, file, Slice[byte]{})
+        return
+    file.is_open_in_editor = True
+
+    # TODO(Jou): what if file contains '\0' byte? Ideally there would be a
+    #            variant of json_to_string() that handles them properly.
+    file_content = json_to_string(json_get(json_get(params_json, "textDocument"), "text"))
+    if file_content == NULL:
+        langserver_fail("could not read file content from textDocument/didOpen params")
+
+    set_analyzer_file_content(
+        &state.analyzer_state,
+        file,
+        Slice[byte]{ptr = file_content, len = strlen(file_content)},
+    )
+    free(file_content)
+
+
+def handle_textDocument_didChange(state: LangserverState*, params_json: byte*) -> None:
+    if not json_to_fixed_size_string(json_get(json_get(params_json, "textDocument"), "uri"), big_buffer, sizeof(big_buffer)):
+        langserver_fail("could not read file URI from textDocument/didChange params")
+    uri_to_path(big_buffer)
+
+    file = find_analyzer_file(&state.analyzer_state, big_buffer)
+    if file == NULL:
+        langserver_warning("received textDocument/didChange for a previously unknown file")
+        return
+    if not file.is_open_in_editor:
+        langserver_warning("received textDocument/didChange for a file that isn't open in the editor")
+        return
+
+    for j = json_array_first(json_get(params_json, "contentChanges")); j != NULL; j = json_array_next(j):
+        start_lsp_pos = LspPosition{
+            line = json_to_int(json_get(json_get(json_get(j, "range"), "start"), "line"), -1),
+            character = json_to_int(json_get(json_get(json_get(j, "range"), "start"), "character"), -1),
+        }
+        end_lsp_pos = LspPosition{
+            line = json_to_int(json_get(json_get(json_get(j, "range"), "end"), "line"), -1),
+            character = json_to_int(json_get(json_get(json_get(j, "range"), "end"), "character"), -1),
+        }
+        if not (
+            start_lsp_pos.line >= 0
+            and start_lsp_pos.character >= 0
+            and end_lsp_pos.line >= 0
+            and end_lsp_pos.character >= 0
+        ):
+            langserver_fail("failed to get range from textDocument/didChange event")
+
+        # TODO(Jou): what if file contains '\0' byte? Ideally there would be a
+        #            variant of json_to_string() that handles them properly.
+        text = json_to_string(json_get(j, "text"))
+        if text == NULL:
+            langserver_fail("failed to get text from textDocument/didChange event")
+
+        old_content_slice = Slice[byte]{ptr = file.content, len = file.size as intnative}
+        start = lsp_position_to_byte_offset(old_content_slice, start_lsp_pos)
+        end = lsp_position_to_byte_offset(old_content_slice, end_lsp_pos)
+
+        apply_change_to_analyzer_file_content(
+            &state.analyzer_state,
+            file,
+            start,
+            end - start,
+            Slice[byte]{ptr = text, len = strlen(text)},
+        )
+        free(text)
+
+
+def handle_textDocument_didClose(state: LangserverState*, params_json: byte*) -> None:
+    if not json_to_fixed_size_string(json_get(json_get(params_json, "textDocument"), "uri"), big_buffer, sizeof(big_buffer)):
+        langserver_fail("could not read file URI from textDocument/didClose params")
+    uri_to_path(big_buffer)
+
+    file = find_analyzer_file(&state.analyzer_state, big_buffer)
+    if file == NULL:
+        langserver_warning("received textDocument/didClose for a previously unknown file")
+        return
+    if not file.is_open_in_editor:
+        langserver_warning("received textDocument/didClose for a file that was not opened before")
+        return
+
+    if state.analyzer_state.debug_prints:
+        fprintf(get_stderr(), "file \"%s\" was closed in editor\n", file.path)
+        fflush(get_stderr())
+
+    # Read it from disk next time it's needed
+    file.is_open_in_editor = False
+    file.size = -1
+    assert file.mtime_ns == -1
+    assert file.error == NULL
+    file.content = NULL
+
+    # Unpublish diagnostics, so that things like vscode errors pane don't show
+    # old errors forever even after the file is no longer exists
+    #
+    # TODO: This may need to be moved to another place eventually.
+    begin_jsonrpc_message(state)
+    state.out.key("method").string("textDocument/publishDiagnostics")
+    state.out.key("params").begin_object()
+    path_to_uri(file.path, big_buffer, sizeof(big_buffer))
+    state.out.key("uri").string(big_buffer)
+    state.out.key("diagnostics").begin_array()
+    state.out.end_array()
+    state.out.end_object()
+    end_jsonrpc_message(state, True)
+
+
+def get_id(body_json: byte*) -> RequestID:
+    id_json = json_get(body_json, "id")
+    if id_json == NULL:
+        snprintf(big_buffer, sizeof(big_buffer), "JSON does not have an ID, but it is needed: %s", body_json)
+        langserver_fail(big_buffer)
+
+    number = json_to_double(id_json)
+    if not isnan(number):
+        return RequestID{number = number}
+
+    string_id = RequestID{is_string = True}
+    if json_to_fixed_size_string(id_json, string_id.string, array_count(string_id.string)):
+        return string_id
+
+    snprintf(big_buffer, sizeof(big_buffer), "could not parse ID in JSON: %s", body_json)
+    langserver_fail(big_buffer)
+
+
+def handle_request(state: LangserverState*, body_json: byte*) -> None:
+    match json_get(body_json, "method") with json_equals_string:
+        case "initialize":
+            handle_initialize(state, get_id(body_json), json_get(body_json, "params"))
+        case "initialized":
+            pass
+        case "shutdown":
+            handle_shutdown(state, get_id(body_json))
+
+        case "exit":
+            handle_exit()
+
+        case "textDocument/didOpen":
+            handle_textDocument_didOpen(state, json_get(body_json, "params"))
+        case "textDocument/didChange":
+            handle_textDocument_didChange(state, json_get(body_json, "params"))
+        case "textDocument/didClose":
+            handle_textDocument_didClose(state, json_get(body_json, "params"))
+
+        case "$/setTrace":
+            handle_S_setTrace()
+
+        case _:
+            snprintf(big_buffer, sizeof(big_buffer), "received unknown request: %s", body_json)
+            langserver_warning(big_buffer)
+
+            begin_jsonrpc_message(state)
+            if json_get(body_json, "id") != NULL:
+                id_to_json(state.out.key("id"), get_id(body_json))
+            state.out.key("error")
+            state.out.begin_object()
+            state.out.key("code").number(-32601)
+            state.out.key("message").string("Method not found")
+            state.out.end_object()
+            end_jsonrpc_message(state, True)
+
+
+def handle_success_response(body_json: byte*) -> None:
+    # TODO: do something with these? or just ignore them entirely?
+    snprintf(big_buffer, sizeof(big_buffer), "got unexpected success response: %s", body_json)
+    langserver_warning(big_buffer)
+
+
+def handle_error_response(body_json: byte*) -> None:
+    snprintf(big_buffer, sizeof(big_buffer), "received an error response: %s", body_json)
+    langserver_warning(big_buffer)
+
+
+# See https://www.jsonrpc.org/specification
+# TODO: handle jsonrpc batches? I don't expect any editor to use them...
+@public
+def handle_jsonrpc_message(state: LangserverState*, body_string: byte*) -> None:
+    if not json_is_valid(body_string):
+        snprintf(big_buffer, sizeof(big_buffer), "message body is not valid JSON: %s", body_string)
+        langserver_fail(big_buffer)
+
+    if not json_equals_string(json_get(body_string, "jsonrpc"), "2.0"):
+        langserver_fail("JSON doesn't specify jsonrpc \"2.0\"")
+
+    if json_get(body_string, "method") != NULL:
+        handle_request(state, body_string)
+    elif json_get(body_string, "result") != NULL:
+        handle_success_response(body_string)
+    elif json_get(body_string, "error") != NULL:
+        handle_error_response(body_string)
+    else:
+        langserver_warning("JSON is not a jsonrpc 2.0 request, success result, or error result")
+        return

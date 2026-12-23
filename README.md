@@ -357,6 +357,17 @@ autoindent_regexes = {dedent = 'return( .+)?|break|pass|continue', indent = '.*:
 To apply this configuration, copy/paste it to end of Porcupine's `filetypes.toml`
 (menubar at top --> *Settings* --> *Config Files* --> *Edit filetypes.toml*).
 
+If you also want to use the `joulsp` language server (experimental, not recommended yet),
+add this too:
+
+```toml
+[Jou.langserver]
+command = "/home/akuli/jou/joulsp"  # replace with full path to joulsp (joulsp.exe on Windows)
+# Some debugging flags:
+#command = "/home/akuli/jou/joulsp -v --record /home/akuli/jou/joulsp-record.bin"
+language_id = "jou"
+```
+
 </details>
 
 <details><summary>Helix</summary>
@@ -377,3 +388,5 @@ language-id = "python"  # needed for helix to find runtime/queries/python/*.scm 
 ```
 
 </details>
+
+I am currently developing a langserver for Jou, but it's not usable yet.

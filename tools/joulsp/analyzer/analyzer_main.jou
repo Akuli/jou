@@ -1,0 +1,40 @@
+import "stdlib/list.jou"
+import "stdlib/intnative.jou"
+import "stdlib/assert.jou"
+
+import "../allocator.jou"
+import "./analyzer_state.jou"
+import "./tokenizer.jou"
+
+
+@public
+def analyze(state: AnalyzerState*) -> None:
+    state.analyze_allocator.reset(0)
+
+    for fp = state.files.ptr; fp < state.files.end(); fp++:
+        (*fp).diagnostics = Slice[Diagnostic]{}
+
+    for fp = state.files.ptr; fp < state.files.end(); fp++:
+        file: AnalyzerFile* = *fp
+        if not file.is_jou_file:
+            continue
+
+        # TODO: not quite right
+        if not file.is_open_in_editor:
+            continue
+
+        assert file.content != NULL
+
+        # TODO: don't tokenize every jou file every time
+        tokens = tokenize(
+            Slice[byte]{ptr = file.content, len = file.size as intnative},
+            &file.diagnostics,
+            &state.analyze_allocator,
+        )
+
+#        fprintf(get_stderr(), "--- Tokens for %s ---\n", file.path)
+#        for t = tokens; ; t++:
+#            t.print()
+#            if t.kind == TokenKind.EndOfFile:
+#                break
+#        fprintf(get_stderr(), "\n")

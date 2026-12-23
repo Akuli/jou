@@ -46,6 +46,7 @@ numbered_commits=(
     031_03b1e1e19d97777ff3e06deebd090d8618eb4287  # needed on 32-bit systems (contains fix of #1127)
     032_e0eeac1528ac6beada7cc0d3061b2b7e9ba9e6a6  # release 2026-05-30-2200
     033_7158693938398b9cb90f6a8acccd08d975120a6e  # release 2026-11-04-1100
+    034_6267288945d0402f4e9016766fddcf76e0eafea6  # release 2026-12-20-1000
 )
 
 # This should be an item of the above list according to what
