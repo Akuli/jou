@@ -70,16 +70,16 @@ if WINDOWS:
         return 0
 
 elif LINUX and IS_32BIT:
-    @public
-    class Stat:
-        padding1: byte[44]
-        st_size: int64
-        padding2: byte[60]
-        st_mtim_sec: int64
-        st_mtim_nsec: int32
-        padding3: byte[200]  # plenty, the entire struct is 144 bytes
-
     if X86_CPU:
+        @public
+        class Stat:
+            padding1: byte[44]
+            st_size: int64
+            padding2: byte[60]
+            st_mtim_sec: int64
+            st_mtim_nsec: int32
+            padding3: byte[200]  # plenty, the entire struct is 144 bytes
+
         # TODO(Jou): @rename decorator
         declare __stat_time64(pathname: byte*, st: Stat*) -> int
 
@@ -87,8 +87,38 @@ elif LINUX and IS_32BIT:
         def stat(pathname: byte*, st: Stat*) -> int:
             return __stat_time64(pathname, st)
     else:
+        import "./temp_debug.jou"
+        import "stdlib/mem.jou"
+        import "stdlib/io.jou"
+
         @public
-        declare stat(pathname: byte*, st: Stat*) -> int
+        class Stat:
+            padding1: byte[44]
+            st_size: int64
+            padding2: byte[60]
+            st_mtim_sec: int64
+            st_mtim_nsec: int32
+            padding3: byte[200]  # plenty, the entire struct is 144 bytes
+
+        @public
+        @inline
+        def stat(pathname: byte*, st: Stat*) -> int:
+            return stat_debug_wrapper(pathname, st)
+
+        @public
+        def stat_debug_wrapper(pathname: byte*, st: Stat*) -> int:
+            memset(st, 0x55, sizeof(*st))
+            ret = actual_stat(pathname, st)
+            fprintf(get_stderr(), "--- stat debug ---")
+            for i = 0; i < sizeof(*st); i++:
+                match i % 16:
+                    case 0:
+                        fprintf(get_stderr(), "\n")
+                    case 8:
+                        fprintf(get_stderr(), " ")
+                fprintf(get_stderr(), " %02x", (st as byte*)[i])
+            fprintf(get_stderr(), "\n")
+            return ret
 
 elif LINUX and not IS_32BIT:
     @public
