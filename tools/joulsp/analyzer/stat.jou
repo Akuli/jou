@@ -79,8 +79,12 @@ elif LINUX and IS_32BIT:
         st_mtim_nsec: int32
         padding3: byte[200]  # plenty, the entire struct is 144 bytes
 
+    # TODO(Jou): @rename decorator
+    declare __stat_time64(pathname: byte*, st: Stat*) -> int
+
     @public
-    declare stat(pathname: byte*, st: Stat*) -> int
+    def stat(pathname: byte*, st: Stat*) -> int:
+        return __stat_time64(pathname, st)
 
 elif LINUX and not IS_32BIT:
     @public
