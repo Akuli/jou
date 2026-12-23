@@ -48,6 +48,7 @@ numbered_commits=(
     # The numbering does not start from 0 for historical reasons. Commit 001
     # was just before the original compiler written in C was deleted.
     033_7158693938398b9cb90f6a8acccd08d975120a6e  # <--- "./windows_setup.sh --small" starts from here! release 2026-11-04-1100
+    034_6267288945d0402f4e9016766fddcf76e0eafea6  # release 2026-12-20-1000
 )
 
 # This should be an item of the above list according to what
