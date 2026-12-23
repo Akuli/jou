@@ -47,8 +47,8 @@ set -e -o pipefail
 numbered_commits=(
     # The numbering does not start from 0 for historical reasons. Commit 001
     # was just before the original compiler written in C was deleted.
-    033_7158693938398b9cb90f6a8acccd08d975120a6e  # <--- "./windows_setup.sh --small" starts from here! release 2026-11-04-1100
-    034_6267288945d0402f4e9016766fddcf76e0eafea6  # release 2026-12-20-1000
+    033_7158693938398b9cb90f6a8acccd08d975120a6e  # release 2026-11-04-1100
+    034_6267288945d0402f4e9016766fddcf76e0eafea6  # <-- "./windows_setup.sh --small" starts from here! release 2026-12-20-1000
 )
 
 # This should be an item of the above list according to what
@@ -63,8 +63,8 @@ numbered_commits=(
 #       don't, the bootstrapping can fail for multiple reasons, and it's easy
 #       enough to get confused with just one reason for failure.
 #
-#   3.  Delete tmp/bootstrap_cache and run `make`. Fix any errors you get until
-#       `make` succeeds.
+#   3.  Delete tmp/bootstrap_cache and `jou_bootstrap`. Run `make`. Fix any
+#       errors you get until `make` succeeds.
 #
 #   4.  Verify that the hash of `jou_bootstrap` didn't change. This means that
 #       there's no need to test anything, because the bootstrapping still
