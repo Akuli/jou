@@ -1,0 +1,70 @@
+# This file invokes joutest in various different ways.
+#
+# This is needed, because joutest can run each file just once, always with the
+# same expected output. So to run joutest multiple times over the same
+# joutest.toml, a script needs to do it.
+
+import "stdlib/assert.jou"
+import "stdlib/str.jou"
+import "stdlib/io.jou"
+import "stdlib/process.jou"
+
+def main() -> int:
+    # Make sure that current working directory is set properly!!
+    # Otherwise this script could act like a fork bomb.
+    buf: byte[100] = ""
+    f = fopen("baz1.jou", "r")
+    assert f != NULL
+    fgets(buf, sizeof(buf), f)
+    assert starts_with(buf, "# special marker bzzzz11zz1")
+    fclose(f)
+
+    # Output: run: jou foo.jou
+    # Output:  ok  jou foo.jou
+    # Output: run: jou bar.jou
+    # Output:  ok  jou bar.jou
+    # Output:
+    # Output:
+    # Output: 2 succeeded
+    system("joutest -vj1 --no-colors --not baz")
+
+    # Output: run: jou bar.jou
+    # Output:  ok  jou bar.jou
+    # Output: run: jou baz2.jou
+    # Output:  ok  jou baz2.jou
+    # Output:
+    # Output:
+    # Output: 2 succeeded
+    system("joutest -vj1 --no-colors --not baz1 --not foo")
+
+    # Output: run: jou foo.jou
+    # Output:  ok  jou foo.jou
+    # Output: run: jou baz1.jou
+    # Output:  ok  jou baz1.jou
+    # Output:
+    # Output:
+    # Output: 2 succeeded
+    system("joutest -vj1 --no-colors foo baz --not baz2")
+
+    # Order doesn't matter
+    #
+    # Output: run: jou foo.jou
+    # Output:  ok  jou foo.jou
+    # Output: run: jou baz1.jou
+    # Output:  ok  jou baz1.jou
+    # Output:
+    # Output:
+    # Output: 2 succeeded
+    system("joutest -vj1 --no-colors --not baz2 baz foo")
+
+    # Weird command, but not wrong. The baz2 does nothing because anything
+    # including baz is blocked.
+    #
+    # Output: run: jou foo.jou
+    # Output:  ok  jou foo.jou
+    # Output:
+    # Output:
+    # Output: 1 succeeded
+    system("joutest -vj1 --no-colors foo --not baz baz2")
+
+    return 0

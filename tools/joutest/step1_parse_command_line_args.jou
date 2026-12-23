@@ -41,6 +41,9 @@ def print_help(argv0: byte*) -> None:
     printf("\n")
     printf("See doc/joutest.md to get started with joutest.\n")
     printf("\n")
+    printf("If FILTER arguments are given, only run the tests whose file path contains one\n")
+    printf("or more FILTERs as a substring.\n")
+    printf("\n")
     printf("Options:\n")
     printf("  -v / --verbose            show more output than by default\n")
     printf("  --no-colors               do not print with colors\n")
@@ -49,13 +52,12 @@ def print_help(argv0: byte*) -> None:
     printf("  --lf / --last-failed      only run tests that failed or were not present in\n")
     printf("                            the previous test run (useful in large projects)\n")
     printf("  -x                        if a test fails, skip the remaining tests\n")
+    printf("  --not foo                 silently skip tests whose file path contains \"foo\"\n")
+    printf("                            as a substring (may be repeated)\n")
     printf("  --skip-if-contains \"...\"  skip tests where the file (or markdown code block)\n")
     printf("                            contains the given string (may be repeated)\n")
     printf("  --jou \"...\"               what to use instead of \"jou\" in the default command\n")
     printf("                            (example: --jou=\"jou -O3\")\n")
-    printf("\n")
-    printf("If FILTER arguments are given, only run the tests whose file path contains one\n")
-    printf("or more FILTERs as a substring.\n")
 
 
 @public
@@ -88,6 +90,12 @@ def step1_parse_command_line_args(argc: int, argv: byte**) -> CommandLineArgs:
                 args.last_failed = True
             case "-x":
                 args.stop_on_first_error = True
+            case "--not":
+                string = parser.take_value()
+                if string == NULL:
+                    fprintf(get_stderr(), "%s: after --not, you must specify what tests not to run (try --help)\n", argv[0])
+                    exit(2)
+                args.not_filter_strings.append(string)
             case "--jou":
                 s = parser.take_value()
                 if s == NULL:
