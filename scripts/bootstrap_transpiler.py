@@ -104,7 +104,7 @@ def tokenize(jou_code, path):
     | (?P<decorator> @public | @inline )
     | (?P<string> " ( \\ . | [^"\n\\] )* " )    # "hello"
     | (?P<byte> ' ( \\ . | . ) ' )              # 'a' or '\n'
-    | (?P<op> \.\.\. | == | != | -> | <= | >= | \+\+ | -- | <<= | >>= | << | >> | [+*/%&^|-]= | [.,:;=(){}\[\]&%*/+^<>|-] )
+    | (?P<op> \.\.\. | == | != | -> | <= | >= | \+\+ | -- | <<= | >>= | << | >> | //= | // | [+*/%&^|-]= | [.,:;=(){}\[\]&%*/+^<>|-] )
     | (?P<double>
         [0-9]+ \. [0-9]+                        # 1.23 or .123
         | (?:                                   # or:
@@ -890,8 +890,8 @@ class Parser:
                 else:
                     assert False
             if kind == "array_count":
-                # array_count(x) == sizeof(x)/sizeof(x[0])
-                result = ("/", ("sizeof", result), ("sizeof", ("[", result, ("integer_constant", 0))))
+                # array_count(x) == sizeof(x)//sizeof(x[0])
+                result = ("//", ("sizeof", result), ("sizeof", ("[", result, ("integer_constant", 0))))
             else:
                 result = (kind, result)
 
@@ -899,7 +899,7 @@ class Parser:
 
     def parse_expression_with_mul_and_div(self):
         result = self.parse_expression_with_unary_operators()
-        while self.tokens[0].code in {"*", "/", "%"}:
+        while self.tokens[0].code in {"*", "//", "/", "%"}:
             op = self.tokens.pop(0).code
             rhs = self.parse_expression_with_unary_operators()
             result = (op, result, rhs)
@@ -1712,11 +1712,11 @@ def find_global_var_ptr(path, varname):
     return result
 
 
-def evaluate_constant(ast: AST, jtype: JouType) -> JouValue:
+def evaluate_constant(path: str, ast: AST, jtype: JouType) -> JouValue:
     if True:  # TODO: use match statement, this leaves indentation room for it
         if ast[0] == "negate":
             _, inner = ast
-            inner_string = evaluate_constant(inner, jtype)
+            inner_string = evaluate_constant(path, inner, jtype)
             return JouValue(jtype, f"(({jtype.to_c()})(-{inner_string.c_code}))")
         elif ast[0] == "integer_constant":
             _, int_value = ast
@@ -1726,6 +1726,10 @@ def evaluate_constant(ast: AST, jtype: JouType) -> JouValue:
             return jou_string(string)
         elif ast[0] == "constant":
             _, value = ast
+            return value
+        elif ast[0] == "get_variable":
+            value = find_constant(path, ast[1])
+            assert value is not None, (path, ast)
             return value
         else:
             raise NotImplementedError(ast)
@@ -1743,7 +1747,7 @@ def find_constant(path: str, constant_name: str) -> JouValue | None:
         if ast[:2] == ("const", constant_name):
             _, _, const_type_ast, value_ast, decors, location = ast
             const_type = type_from_ast(path, const_type_ast)
-            result = evaluate_constant(value_ast, const_type)
+            result = evaluate_constant(path, value_ast, const_type)
             assert result.type == const_type  # TODO: casts and such
             break
 
@@ -2142,7 +2146,7 @@ class CFuncMaker:
             elif expr[0] in ("==", "!=", ">", ">=", "<", "<=", "and", "or", "not"):
                 return BASIC_TYPES["bool"]
 
-            elif expr[0] in ("+", "-", "*", "/", "%"):
+            elif expr[0] in ("+", "-", "*", "//", "%"):
                 _, lhs, rhs = expr
                 lhs_type = self.guess_type(lhs)
                 rhs_type = self.guess_type(rhs)
@@ -2297,6 +2301,9 @@ class CFuncMaker:
             elif expr[0] == "ternary_if":
                 _, then, condition, otherwise = expr
                 return self.guess_type(then)  # good enough??
+
+            elif expr[0] == "/":
+                return BASIC_TYPES["double"]
 
             else:
                 raise NotImplementedError(expr)
@@ -2540,13 +2547,22 @@ class CFuncMaker:
                 return result
 
             # TODO: Jou's integer division rules are different than C's.
-            #       Should special-case / and % accordingly.
-            elif expr[0] in ("+", "-", "*", "/", "%"):
+            #       Should special-case % accordingly.
+            elif expr[0] in ("+", "-", "*", "%", "/"):
                 op, lhs_ast, rhs_ast = expr
                 lhs = self.do_expression(lhs_ast, None)
                 rhs = self.do_expression(rhs_ast, None)
                 result = self.add_variable(self.guess_type(expr))
                 self.output.append(f"{result.c_code} = {lhs.c_code} {op} {rhs.c_code};")
+                return result
+
+            elif expr[0] == "//":
+                op, lhs_ast, rhs_ast = expr
+                lhs = self.do_expression(lhs_ast, None)
+                rhs = self.do_expression(rhs_ast, None)
+                result = self.add_variable(self.guess_type(expr))
+                # TODO: Jou's integer division rules are different than C's.
+                self.output.append(f"{result.c_code} = {lhs.c_code} / {rhs.c_code};")
                 return result
 
             elif expr[0] == "negate":
