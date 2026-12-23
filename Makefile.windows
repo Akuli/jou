@@ -1,4 +1,4 @@
-all: jou.exe joutest.exe
+all: jou.exe joutest.exe joulsp.exe
 
 jou_bootstrap.exe: scripts/bootstrap.sh scripts/bootstrap_transpiler.py
 	bash ./scripts/bootstrap.sh
@@ -8,6 +8,9 @@ jou.exe: jou_bootstrap.exe $(wildcard compiler/*.jou compiler/*/*.jou)
 
 joutest.exe: jou_bootstrap.exe $(wildcard tools/joutest/*.jou tools/joutest/*.toml)
 	./jou_bootstrap.exe -o joutest.exe tools/joutest/main.jou
+
+joulsp.exe: jou_bootstrap.exe $(shell find tools/joulsp -name '*.jou')
+	./jou_bootstrap.exe -o joulsp.exe tools/joulsp/main.jou
 
 # Does not delete tmp/bootstrap_cache because bootstrapping is slow.
 .PHONY: clean
