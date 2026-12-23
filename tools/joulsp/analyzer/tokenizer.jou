@@ -251,48 +251,39 @@ def is_valid_integer(slice: Slice[byte]) -> bool:
     return True
 
 def is_valid_double(slice: Slice[byte]) -> bool:
-    # See doc/compiler_internals/syntax-spec.md
+    # See also:
+    #   doc/syntax-spec.md
+    #   doc/compiler_internals/images/double-state-machine.png
     #
-    # I verified the correctness of this function by asking an LLM to convert
-    # it to a DFA and then visualizing the DFA.
+    # This is a state machine, because if you have worked with state machines
+    # before, this is actually more readable than other ways to do it.
+    transition_table = [
+        # [digit, dot, e, -]
+        [0, 0, 0, 0],   # state 0 = error
+        [2, 0, 0, 0],   # state 1 = initial
+        [2, 3, 5, 0],   # state 2 = got one or more digits and nothing else
+        [4, 0, 0, 0],   # state 3 = got dot
+        [4, 0, 5, 0],   # state 4 = got one or more digits after dot
+        [7, 0, 0, 6],   # state 5 = got e
+        [7, 0, 0, 0],   # state 6 = got e-
+        [7, 0, 0, 0],   # state 7 = got one or more digits after e or e-
+    ]
 
-    digits_before_dot = False
-    dot = False
-    digits_after_dot = False
-    minus = False
-    e = False
-    digits_after_e = False
-
+    state = 1
     for p = slice.ptr; p < slice.end(); p++:
         match *p:
             case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9':
-                if e:
-                    digits_after_e = True
-                elif dot:
-                    digits_after_dot = True
-                else:
-                    digits_before_dot = True
+                state = transition_table[state][0]
             case '.':
-                if dot or e or not digits_before_dot:
-                    return False
-                dot = True
+                state = transition_table[state][1]
             case 'e':
-                if e or not digits_before_dot or (dot and not digits_after_dot):
-                    return False
-                e = True
+                state = transition_table[state][2]
             case '-':
-                if minus or not e or digits_after_e:
-                    return False
-                minus = True
+                state = transition_table[state][3]
             case _:
                 return False
 
-    return (
-        digits_before_dot
-        and (dot or e)
-        and not (dot and not digits_after_dot)
-        and not (e and not digits_after_e)
-    )
+    return state == 4 or state == 7
 
 
 class TokenizerState:

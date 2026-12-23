@@ -229,11 +229,14 @@ def invalidate_analyzer_files_changed_on_disk(state: AnalyzerState*) -> None:
                 file.allocator.reset(file.allocator_checkpoint)
                 file.error = file.allocator.strdup(error)
                 file.content = NULL
+                file.size = -1
+                file.mtime_ns = -1
             elif size != file.size or mtime_ns != file.mtime_ns:
                 # Content may have changed, invalidate it. We will read it
                 # later if we need it.
                 file.content = NULL
                 file.size = size
+                file.mtime_ns = mtime_ns
 
 
 # After calling this, file won't be read from disk again.
