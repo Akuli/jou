@@ -13,10 +13,9 @@ set -e -o pipefail
 # Adding commits to this list
 # ***************************
 #
-# Add the latest commit on main branch to the end of the list if this script
-# produces a compiler that is too old. This means that whatever the script is
-# currently producing will be used to compile the Jou compiler at the commit
-# you added.
+# Add the commit hash of the latest release to the end of the list if
+# jou_bootstrap doesn't support some feature that you want to use in the Jou
+# compiler or other things that are compiled with jou_bootstrap.
 #
 #
 # Removing commits from this list
@@ -32,12 +31,11 @@ set -e -o pipefail
 #
 # How to change windows_setup.sh to use a newer commit:
 #
-#   1.  Copy the new Jou version number to all the places in windows_setup.sh
-#       that mention the old version number.
+#   1.  Replace the hard-coded Jou version and commit hash in windows_setup.sh.
 #
 #   2.  Update the hard-coded SHA-256 hash in windows_setup.sh by downloading
 #       and hashing the file locally. If you're not on Windows, don't try to
-#       test your changes; the CI takes care of that.
+#       run the script to test it. The CI takes care of that.
 #
 #   3.  Update the comment with "<--" that shows which version windows_setup.sh
 #       is using.
@@ -55,7 +53,7 @@ numbered_commits=(
 #
 # Updating this:
 #
-#   1.  Before you begin, compute a hash of `jou_bootstrap`.
+#   1.  Before you begin, compute a hash (e.g. SHA-256) of `jou_bootstrap`.
 #
 #   2.  Change this to point at the next commit in numbered_commit. Experience
 #       has shown that it's a very good idea to go one commit at a time! If you
