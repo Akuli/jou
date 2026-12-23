@@ -149,6 +149,14 @@ def figure_out_which_tests_succeeded_before(tests: List[Test]) -> None:
     free(file_content.ptr)
 
 
+# Returns True if path of the test contains any of given strings
+def file_path_has_substring(test: Test*, strings: List[byte*]) -> bool:
+    for s = strings.ptr; s < strings.end(); s++:
+        if strstr(test.path, *s) != NULL:
+            return True
+    return False
+
+
 # Returns True if source code for the test contains any of given strings
 def file_content_has_substring(test: Test*, strings: List[byte*]) -> bool:
     if strings.len == 0:
@@ -232,14 +240,11 @@ def configure_skip(test: Test*, args: CommandLineArgs*) -> None:
     assert test.skip == SkipMode.DontSkip
     assert test.skip as int == 0
 
-    if args.filter_strings.len > 0:
-        matches_some_filter = False
-        for f = args.filter_strings.ptr; f < args.filter_strings.end(); f++:
-            if strstr(test.path, *f) != NULL:
-                matches_some_filter = True
-                break
-        if not matches_some_filter:
-            assign_skip(&test.skip, SkipMode.SkipSilently)
+    if args.filter_strings.len > 0 and not file_path_has_substring(test, args.filter_strings):
+        assign_skip(&test.skip, SkipMode.SkipSilently)
+
+    if file_path_has_substring(test, args.not_filter_strings):
+        assign_skip(&test.skip, SkipMode.SkipSilently)
 
     if file_content_has_substring(test, args.skip_if_contains):
         # should this be normal skip or silent skip?
