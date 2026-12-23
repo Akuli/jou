@@ -17,6 +17,8 @@ set -e -o pipefail
 # jou_bootstrap doesn't support some feature that you want to use in the Jou
 # compiler or other things that are compiled with jou_bootstrap.
 #
+# Comment the release number (also known as Git tag) next to the commit hash.
+#
 #
 # Removing commits from this list
 # *******************************
@@ -69,7 +71,7 @@ numbered_commits=(
 #   4.  Verify that the hash of `jou_bootstrap` didn't change. This means that
 #       there's no need to test anything, because the bootstrapping still
 #       produces the exactly same binary.
-bootstrap_transpiler_numbered_commit=030_bb3dc7d925fa28ce405fda5a4fc3c428f6f7c2b1
+bootstrap_transpiler_numbered_commit=033_7158693938398b9cb90f6a8acccd08d975120a6e
 
 if [[ "${OS:=$(uname)}" =~ Windows ]]; then
     source activate
