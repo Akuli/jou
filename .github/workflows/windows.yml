@@ -178,15 +178,17 @@ jobs:
         shell: bash
       - run: cp -rv repo/{tests,joutest.toml,README.md} "test dir"
         shell: bash
-      # TODO(joutest): add --ignore-missing-files option?
-      - name: "Disable joulsp tests"
-        run: sed -i s/'^files = .*tests_of_joulsp.*'/'files = []'/ "test dir"/joutest.toml
-        shell: bash
       - run: cd "test dir" && ./jou.exe --verbose examples/hello.jou
         shell: bash
       - name: Run joutest
         run: |
           cd "test dir"
           # Avoid tests that need files not included in the windows zip.
-          ./joutest.exe
+          ./joutest.exe --verbose \
+            --not compiler_unit_tests \
+            --not keywords.jou \
+            --not 'tests_of_joutest\diff_bug.jou' \
+            --not 'tests_of_joutest\glob_test.jou' \
+            --not 'tests_of_joutest\windows_argument_quoting.jou' \
+            --not tests_of_joulsp
         shell: bash

@@ -10,6 +10,15 @@ import "stdlib/io.jou"
 import "stdlib/process.jou"
 
 
+def joutest(args: byte*) -> None:
+    # TODO(joutest): add the thing to PATH on all platforms?
+    exe = "..\\..\\..\\..\\joutest.exe" if WINDOWS else "joutest"
+
+    full_command: byte[1000]
+    snprintf(full_command, sizeof(full_command), "%s -j1 --no-colors %s", exe, args)
+    system(full_command)
+
+
 def test_not() -> None:
     # Output: run: jou foo.jou
     # Output:  ok  jou foo.jou
@@ -18,7 +27,7 @@ def test_not() -> None:
     # Output:
     # Output:
     # Output: 2 succeeded
-    system("joutest -vj1 --no-colors --not baz")
+    joutest("-v --not baz")
 
     # Output: run: jou bar.jou
     # Output:  ok  jou bar.jou
@@ -27,7 +36,7 @@ def test_not() -> None:
     # Output:
     # Output:
     # Output: 2 succeeded
-    system("joutest -vj1 --no-colors --not baz1 --not foo")
+    joutest("-v --not baz1 --not foo")
 
     # Output: run: jou foo.jou
     # Output:  ok  jou foo.jou
@@ -36,7 +45,7 @@ def test_not() -> None:
     # Output:
     # Output:
     # Output: 2 succeeded
-    system("joutest -vj1 --no-colors foo baz --not baz2")
+    joutest("-v foo baz --not baz2")
 
     # Order doesn't matter
     #
@@ -47,7 +56,7 @@ def test_not() -> None:
     # Output:
     # Output:
     # Output: 2 succeeded
-    system("joutest -vj1 --no-colors --not baz2 baz foo")
+    joutest("-v --not baz2 baz foo")
 
     # Weird command, but not wrong. The baz2 does nothing because anything
     # including baz is blocked.
@@ -57,7 +66,7 @@ def test_not() -> None:
     # Output:
     # Output:
     # Output: 1 succeeded
-    system("joutest -vj1 --no-colors foo --not baz baz2")
+    joutest("-v foo --not baz baz2")
 
 
 def test_contains() -> None:
@@ -66,7 +75,7 @@ def test_contains() -> None:
     # Output:
     # Output:
     # Output: 1 succeeded
-    system("joutest -vj1 --no-colors --contains bzzz")
+    joutest("-v --contains bzzz")
 
     # Output: run: jou foo.jou
     # Output:  ok  jou foo.jou
@@ -75,7 +84,7 @@ def test_contains() -> None:
     # Output:
     # Output:
     # Output: 2 succeeded
-    system("joutest -vj1 --no-colors foo --contains bzzz")
+    joutest("-v foo --contains bzzz")
 
 
 def test_not_contains() -> None:
@@ -84,20 +93,20 @@ def test_not_contains() -> None:
     # Output:
     # Output:
     # Output: 1 succeeded
-    system("joutest -vj1 --no-colors --not foo --not-contains bzzz --not-contains Z2Z2Z2")
+    joutest("-v --not foo --not-contains bzzz --not-contains Z2Z2Z2")
 
 
 def test_nothing_matches() -> None:
     # Output: joutest error: found no tests whose path contains "asdf" as a substring
-    system("joutest --no-colors asdf")
+    joutest("asdf")
     # Output: joutest error: found no tests whose path contains "asdf" or "toot" as a substring
-    system("joutest --no-colors asdf toot")
+    joutest("asdf toot")
     # Output: joutest error: found no tests whose path contains "asdf", "toot" or "lolwat" as a substring
-    system("joutest --no-colors asdf toot lolwat")
+    joutest("asdf toot lolwat")
     # Output: .
     # Output:
     # Output: 1 succeeded
-    system("joutest --no-colors asdf toot lolwat foo")
+    joutest("asdf toot lolwat foo")
 
     # I didn't implement the more complicated cases because I'm lazy :)
 
@@ -105,10 +114,10 @@ def test_nothing_matches() -> None:
     # Output: joutest error: found no tests that match the given command-line arguments
     # Output: joutest error: found no tests that match the given command-line arguments
     # Output: joutest error: found no tests that match the given command-line arguments
-    system("joutest --no-colors --contains toot")
-    system("joutest --no-colors asdf --not toot")
-    system("joutest --no-colors asdf --not-contains toot")
-    system("joutest --no-colors asdf --not toot --contains lolwat --not-contains bruh")
+    joutest("--contains toot")
+    joutest("asdf --not toot")
+    joutest("asdf --not-contains toot")
+    joutest("asdf --not toot --contains lolwat --not-contains bruh")
 
 
 def main() -> int:
