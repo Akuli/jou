@@ -55,7 +55,7 @@ numbered_commits=(
 #
 #   1.  Before you begin, compute a hash (e.g. SHA-256) of `jou_bootstrap`.
 #
-#   2.  Change this to point at the next commit in numbered_commit. Experience
+#   2.  Change this to point at the next commit in numbered_commits. Experience
 #       has shown that it's a very good idea to go one commit at a time! If you
 #       don't, the bootstrapping can fail for multiple reasons, and it's easy
 #       enough to get confused with just one reason for failure.
@@ -65,7 +65,7 @@ numbered_commits=(
 #
 #   4.  Verify that the hash of `jou_bootstrap` didn't change. This means that
 #       there's no need to test anything, because the bootstrapping still
-#       produces the exact same binary.
+#       produces the exactly same binary.
 bootstrap_transpiler_numbered_commit=030_bb3dc7d925fa28ce405fda5a4fc3c428f6f7c2b1
 
 if [[ "${OS:=$(uname)}" =~ Windows ]]; then
