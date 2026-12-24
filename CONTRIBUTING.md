@@ -153,7 +153,7 @@ please mention it briefly in the pull request description.
 ## Documentation
 
 Usually you should **not** make a pull request that adds more than a couple lines of documentation.
-Instead, ask me to document it by creating an issue or by leaving a comment.
+If you want something to be documented, just ask me to document it by e.g. creating an issue.
 The reason is that I'm picky about documentation.
 It should be readable for people new to low-level programming,
 it should be concise,
