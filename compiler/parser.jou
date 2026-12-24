@@ -15,6 +15,20 @@ import "./constants.jou"
 import "./types.jou"
 
 
+def parse_double(string: byte*) -> double:
+    # Get rid of underscores, because atof() doesn't understand them: "1_2.3_4" --> "12.34"
+    without_underscores: byte[100]
+    assert strlen(string) < sizeof(without_underscores)
+
+    len = 0
+    for p = string; *p != '\0'; p++:
+        if *p != '_':
+            without_underscores[len++] = *p
+    without_underscores[len] = '\0'
+
+    return atof(without_underscores)
+
+
 # arity = number of operands, e.g. 2 for a binary operator such as "+"
 #
 # This cannot be used for ++ and --, because with them we can't know the kind from
@@ -730,7 +744,7 @@ class Parser:
                 expr.constant = int_constant(uint_type(8), (self.tokens++).integer_value as int64)
             case TokenKind.Double:
                 expr.kind = AstExpressionKind.Constant
-                expr.constant = Constant{kind = ConstantKind.Double, float_or_double_value = atof((self.tokens++).short_string)}
+                expr.constant = Constant{kind = ConstantKind.Double, float_or_double_value = parse_double((self.tokens++).short_string)}
             case TokenKind.String:
                 expr.kind = AstExpressionKind.Constant
                 expr.constant = Constant{kind = ConstantKind.PointerString, pointer_string = strdup((self.tokens++).long_string)}
