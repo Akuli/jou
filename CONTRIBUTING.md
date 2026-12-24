@@ -150,6 +150,20 @@ If your pull request includes AI-generated code or documentation,
 please mention it briefly in the pull request description.
 
 
+## Documentation
+
+Usually you should **not** make a pull request that adds more than a couple lines of documentation.
+Instead, ask me to document it by creating an issue or by leaving a comment.
+The reason is that I'm picky about documentation.
+It should be readable for people new to low-level programming,
+it should be concise,
+it should lead by example,
+important things should go first,
+and so on.
+
+That said, I appreciate small documentation fixes and updates :)
+
+
 ## Releases
 
 Using Jou on Linux is easy,
