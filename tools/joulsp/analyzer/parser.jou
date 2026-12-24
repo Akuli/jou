@@ -218,6 +218,75 @@ def parse_names_and_type(state: ParserState*) -> AstStatement:
     return stmt
 
 
+def parse_integer(state: ParserState*) -> AstExpression:
+    assert state.token.kind == TokenKind.Integer
+    assert state.token.slice.len > 0
+
+    # TODO: This is all sorts of wrong, adapt the actual logic from compiler
+    digits: byte[30]
+    snprintf(digits, sizeof(digits), "%.*s", state.token.slice.len as int, state.token.slice.ptr)
+    digits2: byte[30]
+    sprintf(digits2, "%d", atoi(digits))
+    if strcmp(digits, digits2) != 0:
+        error1(state, "not a valid integer")
+        result = AstExpression{kind = AstExpressionKind.Error}
+    else:
+        result = AstExpression{kind = AstExpressionKind.Integer, integer = atoi(digits) as uint64}
+
+    state.token++
+    return result
+
+def parse_variable(state: ParserState*) -> AstExpression:
+    assert state.token.kind == TokenKind.Name
+    return AstExpression{kind = AstExpressionKind.Variable, name = (state.token++).source_string(state.allocator)}
+
+def parse_elementary_expression(state: ParserState*) -> AstExpression:
+    match state.token.kind:
+        case TokenKind.Integer:
+            return parse_integer(state)
+        case TokenKind.Name:
+            return parse_variable(state)
+        case _:
+            expected_got_error(state, "an expression")
+            state.token++
+            return AstExpression{kind = AstExpressionKind.Error}
+
+
+def parse_call(state: ParserState*, func: AstExpression) -> AstExpression:
+    assert state.token.is_operator("(")
+    state.token++
+
+    result = AstExpression{kind = AstExpressionKind.Call}
+
+    result.function = state.allocator.alloc(sizeof(*result.function))
+    *result.function = func
+
+    while not state.token.is_operator(")"):
+        arg = parse_expression(state)  # TODO: recursion depth limit
+        result.args.append(state.allocator, arg)
+
+        if not state.token.is_operator(","):
+            break
+        state.token++
+
+    if not state.token.is_operator(")"):
+        expected_got_error(state, "')' to end the arguments")
+        return AstExpression{kind = AstExpressionKind.Error}
+    state.token++
+
+    return result
+
+def parse_expression_with_calls(state: ParserState*) -> AstExpression:
+    result = parse_elementary_expression(state)
+    while state.token.is_operator("("):
+        result = parse_call(state, result)
+    return result
+
+
+def parse_expression(state: ParserState*) -> AstExpression:
+    return parse_expression_with_calls(state)
+
+
 def parse_import(state: ParserState*) -> AstStatement:
     assert state.token.is_keyword("import")
     state.token++
@@ -241,10 +310,8 @@ def parse_return(state: ParserState*) -> AstStatement:
     assert state.token.is_keyword("return")
     state.token++
 
-    # TODO: actually parse the return value
-    skip_to_end_of_line(&state.token)
     ret: AstExpression* = state.allocator.alloc(sizeof(*ret))
-    *ret = AstExpression{kind = AstExpressionKind.Error}
+    *ret = parse_expression(state)
     return AstStatement{kind = AstStatementKind.Return, return_value = ret}
 
 def parse_oneline_statement(state: ParserState*, its_supposed_to_be_the_whole_line: bool) -> AstStatement:
@@ -314,9 +381,12 @@ def parse_statement(state: ParserState*) -> AstStatement:
         case _:
             pass
 
+    old_error_count = state.dc.out.len
     stmt = parse_oneline_statement(state, True)
 
-    if stmt.kind == AstStatementKind.Error:
+    if state.dc.out.len > old_error_count:
+        # Something is already wrong, user probably doesn't want more syntax
+        # errors on the same line
         skip_to_next_line(&state.token)
         stmt.body = parse_indented_body(state)  # useful for e.g. misspelled "wihle foo:"
     else:
