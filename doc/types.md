@@ -65,6 +65,9 @@ It is not possible to invoke [UB](ub.md) by overflowing integers.
 When printing, floats are converted to doubles automatically,
 so the same `%f` works for both floating-point types.
 
+Just like with integers, you can use underscores between digits
+to make floating-point numbers more readable, as in `0.000_001`.
+
 
 ## Arrays
 
