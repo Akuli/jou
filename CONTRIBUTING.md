@@ -146,7 +146,8 @@ Sometimes it is useful to look at `.github/workflows/` to see how the CI runs te
 
 ## AI
 
-If you used AI, please mention it briefly when you make a pull request.
+If your pull request includes AI-generated code or documentation,
+please mention it briefly in the pull request description.
 
 
 ## Releases

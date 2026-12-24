@@ -63,29 +63,36 @@ def show_failures(tests: List[Test]) -> None:
     printf("\n")
 
 
-def fail_with_no_tests_found_error_including_filter_strings(filter_strings: List[byte*]) -> noreturn:
-    assert filter_strings.len >= 1
+def all_filters_are_path_filters(filters: List[Filter]) -> bool:
+    for f = filters.ptr; f < filters.end(); f++:
+        if f.kind != FilterKind.Path:
+            return False
+    return True
 
-    size = 200 + 10*filter_strings.len
-    for p = filter_strings.ptr; p < filter_strings.end(); p++:
-        size += strlen(*p)
+def describe_path_filters(filters: List[Filter]) -> byte*:
+    assert filters.len >= 1
+    assert all_filters_are_path_filters(filters)
 
-    error_message: byte* = malloc(size)
-    assert error_message != NULL
+    size = 200 + 10*filters.len
+    for f = filters.ptr; f < filters.end(); f++:
+        size += strlen(f.string)
 
-    sprintf(error_message, "found no tests whose path contains \"%s\"", filter_strings.ptr[0])
-    for p = &filter_strings.ptr[1]; p < filter_strings.end(); p++:  # skip first
-        if p == &filter_strings.end()[-1]:
+    result: byte* = malloc(size)
+    assert result != NULL
+
+    sprintf(result, "tests whose path contains \"%s\"", filters.ptr[0].string)
+    for f = &filters.ptr[1]; f < filters.end(); f++:
+        if f == &filters.end()[-1]:
             # the last one
-            strcat(error_message, " or ")
+            strcat(result, " or ")
         else:
-            strcat(error_message, ", ")
-        strcat(error_message, "\"")
-        strcat(error_message, *p)
-        strcat(error_message, "\"")
-    strcat(error_message, " as a substring")
+            strcat(result, ", ")
+        strcat(result, "\"")
+        strcat(result, f.string)
+        strcat(result, "\"")
+    strcat(result, " as a substring")
 
-    fail(error_message)
+    return result
 
 
 @public
@@ -110,12 +117,19 @@ def step8_show_results(tests: List[Test], args: CommandLineArgs*) -> noreturn:
             case SkipMode.SkipSilently:
                 pass
 
+    # Situations I imagine will be common:
+    #   - User created joutest.toml that defines 0 tests or silent-skips all tests
+    #   - User does "joutest foo bar" to find out what that does
+    #
+    # Things like --not, --contains and --not-contains make this complicated.
     if succeeded == 0 and failed == 0 and skipped == 0:
-        # No tests were ran, likely because user filtered them all out on command line.
-        if args.filter_strings.len == 0:
+        if args.filters.len == 0 and args.not_filters.len == 0:
             fail("found no tests")
+        elif args.not_filters.len == 0 and all_filters_are_path_filters(args.filters):
+            snprintf(big_buffer, sizeof(big_buffer), "found no %s", describe_path_filters(args.filters))
+            fail(big_buffer)
         else:
-            fail_with_no_tests_found_error_including_filter_strings(args.filter_strings)
+            fail("found no tests that match the given command-line arguments")
 
     printf("\n\n")
 

@@ -206,8 +206,16 @@ def is_valid_double(str: byte*) -> bool:
                 state = transition_table[state][2]
             case '-':
                 state = transition_table[state][3]
+            case '_':
+                pass  # checked below
             case _:
                 return False
+
+    # Every underscore must be between two digits. For example, 1_2.3_4 is valid,
+    # but 1._2, 1_.2, 1.2_ and 1.2__3 are not. Python does this too.
+    for s = str; *s != '\0'; s++:
+        if *s == '_' and (s == str or not is_ascii_digit(s[-1]) or not is_ascii_digit(s[1])):
+            return False
 
     return state == 4 or state == 7
 

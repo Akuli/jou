@@ -16,10 +16,22 @@ global big_buffer: byte[1_000_000]
 @public
 const MAX_PARALLELISM: int = 32
 
+
+@public
+enum FilterKind:
+    Path     # filter with file path: "joutest foo" finds tests whose path contains "foo"
+    Content  # filter based on file content, e.g. --contains="# Error:"
+
+@public
+class Filter:
+    kind: FilterKind
+    string: byte*
+
 @public
 class CommandLineArgs:
     verbose: bool
-    filter_strings: List[byte*]  # Only tests with one or more of these as substring are executed
+    filters: List[Filter]
+    not_filters: List[Filter]
     last_failed: bool
     parallelism: int  # -j1, -j2 etc
     jou_command: List[byte*]

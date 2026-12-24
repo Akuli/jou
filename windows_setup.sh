@@ -56,13 +56,13 @@ else
     if [ $small = yes ]; then
         # User has slow internet and doesn't want to download the whole mingw64.
         # Instead, download a release of Jou, and extract mingw and Jou compiler from there.
-        url=https://github.com/Akuli/jou/releases/download/2026-03-16-0500/jou_windows_64bit_2026-03-16-0500.zip
-        filename=jou_windows_64bit_2026-03-16-0500.zip
-        sha=e1d62b64fac1798c41077f8b97902947d3430cc4b9b8cb988c7b56a75df7d697
+        url=https://github.com/Akuli/jou/releases/download/2026-12-20-1000/jou_windows_64bit_2026-12-20-1000.zip
+        filename=jou_windows_64bit_2026-12-20-1000.zip
+        sha=49b6e85370402c365a9da8184021e007026f4d8a5a7f84621148e9b47f61aff4
         # This is the folder where the downloaded Jou compiler (jou.exe) will go.
         # Placing it here makes scripts/bootstrap.sh use our downloaded Jou compiler
         # instead of starting from scratch.
-        jou_exe_folder=tmp/bootstrap_cache/030_bb3dc7d925fa28ce405fda5a4fc3c428f6f7c2b1
+        jou_exe_folder=tmp/bootstrap_cache/034_6267288945d0402f4e9016766fddcf76e0eafea6
     else
         # This is a mingw64 version that comes with LLVM 19.
         url=https://github.com/brechtsanders/winlibs_mingw/releases/download/14.2.0posix-19.1.7-12.0.0-msvcrt-r3/winlibs-x86_64-posix-seh-gcc-14.2.0-llvm-19.1.7-mingw-w64msvcrt-12.0.0-r3.zip

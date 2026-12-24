@@ -4,28 +4,8 @@ if WINDOWS:
     import "stdlib/utf8.jou"
     import "stdlib/errno.jou"
     import "stdlib/intnative.jou"
+    import "stdlib/windows_api/kernel32.jou"
     import "../big_buffer.jou"
-
-    # TODO: move to stdlib
-    class WIN32_FILE_ATTRIBUTE_DATA:
-        dwFileAttributes: uint32
-        ftCreationTime: uint32[2]  # TODO: actually FILETIME
-        ftLastAccessTime: uint32[2]  # TODO: actually FILETIME
-        ftLastWriteTime: uint32[2]  # TODO: actually FILETIME
-        nFileSizeHigh: uint32
-        nFileSizeLow: uint32
-
-    # TODO: move to stdlib
-    enum GET_FILEEX_INFO_LEVELS:
-        GetFileExInfoStandard
-        GetFileExMaxInfoLevel
-
-    # TODO: move to stdlib
-    declare GetFileAttributesExW(
-        lpFileName: uint16*,
-        fInfoLevelId: GET_FILEEX_INFO_LEVELS,
-        lpFileInformation: WIN32_FILE_ATTRIBUTE_DATA*,
-    ) -> int
 
     # Wrap it up into a crappy compatibility thing
     @public
@@ -56,7 +36,7 @@ if WINDOWS:
             return -1
 
         # Each tick is 100 nanoseconds. Each second is 10_000_000 ticks.
-        ticks = ((data.ftLastWriteTime[1] as int64) << 32) | data.ftLastWriteTime[0]
+        ticks = ((data.ftLastWriteTime.dwHighDateTime as int64) << 32) | data.ftLastWriteTime.dwLowDateTime
 
         # Make it so that 0 means beginning of 1970 (Unix epoch), not 1601 (Windows FILETIME)
         # The offset is exactly 134774 days.

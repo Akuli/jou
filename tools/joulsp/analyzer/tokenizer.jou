@@ -279,8 +279,20 @@ def is_valid_double(slice: Slice[byte]) -> bool:
                 state = transition_table[state][2]
             case '-':
                 state = transition_table[state][3]
+            case '_':
+                pass  # checked below
             case _:
                 return False
+
+    # Every underscore must be between two digits
+    for i = 0; i < slice.len; i++:
+        if slice.ptr[i] == '_' and (
+            i == 0
+            or i == slice.len - 1
+            or not is_ascii_digit(slice.ptr[i-1])
+            or not is_ascii_digit(slice.ptr[i+1])
+        ):
+            return False
 
     return state == 4 or state == 7
 

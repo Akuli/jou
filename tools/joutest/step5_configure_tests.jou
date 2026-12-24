@@ -149,34 +149,51 @@ def figure_out_which_tests_succeeded_before(tests: List[Test]) -> None:
     free(file_content.ptr)
 
 
-# Returns True if source code for the test contains any of given strings
-def file_content_has_substring(test: Test*, strings: List[byte*]) -> bool:
-    if strings.len == 0:
+def test_matches_some_filter(test: Test*, filters: List[Filter]) -> bool:
+    # Check path filters first, that's much faster because we don't need to
+    # read the file content
+    there_are_content_filters = False
+    for f = filters.ptr; f < filters.end(); f++:
+        match f.kind:
+            case FilterKind.Path:
+                if strstr(test.path, f.string) != NULL:
+                    return True
+            case FilterKind.Content:
+                there_are_content_filters = True
+
+    if not there_are_content_filters:
         return False
 
     if test.code_in_markdown != NULL:
-        for s = strings.ptr; s < strings.end(); s++:
-            if strstr(test.code_in_markdown, *s) != NULL:
+        for f = filters.ptr; f < filters.end(); f++:
+            if f.kind == FilterKind.Content and strstr(test.code_in_markdown, f.string) != NULL:
                 return True
         return False
 
-    preserve_amount = 0
-    for s = strings.ptr; s < strings.end(); s++:
-        n = strlen(*s)
-        if n > 0.5*sizeof(big_buffer):
-            # just give up, user is trying to troll
-            return False
-        preserve_amount = max(preserve_amount, n as int)
+    # Alright, we really need to read the file it seems. Let's do it.
+    #
+    # We use a sliding window approach where we read the file in chunks, and to
+    # detect strings at chunk boundaries, a part of the previous chunk stays in
+    # memory each time.
 
-    f = fopen(test.path, "rb")
-    if f != NULL:
+    preserve_amount = 0
+    for f = filters.ptr; f < filters.end(); f++:
+        if f.kind == FilterKind.Content:
+            n = strlen(f.string)
+            if n > 0.5*sizeof(big_buffer):
+                # just give up, user is trying to troll
+                return False
+            preserve_amount = max(preserve_amount, n as int)
+
+    file = fopen(test.path, "rb")
+    if file != NULL:
         len: intnative = 0
         while True:
-            n = fread(&big_buffer[len], 1, sizeof(big_buffer) - len - 1, f)
+            n = fread(&big_buffer[len], 1, sizeof(big_buffer) - len - 1, file)
             if n == 0:
-                if ferror(f) != 0:
+                if ferror(file) != 0:
                     break  # go to error handling below
-                fclose(f)
+                fclose(file)
                 return False
             # A bit of a hack, but works well enough: get rid of '\0' bytes
             # in file content
@@ -188,9 +205,9 @@ def file_content_has_substring(test: Test*, strings: List[byte*]) -> bool:
             assert len < sizeof(big_buffer)
             big_buffer[len] = '\0'
 
-            for s = strings.ptr; s < strings.end(); s++:
-                if strstr(big_buffer, *s) != NULL:
-                    fclose(f)
+            for f = filters.ptr; f < filters.end(); f++:
+                if f.kind == FilterKind.Content and strstr(big_buffer, f.string) != NULL:
+                    fclose(file)
                     return True
 
             # Preserve some of the data in big_buffer to avoid missing a
@@ -232,19 +249,10 @@ def configure_skip(test: Test*, args: CommandLineArgs*) -> None:
     assert test.skip == SkipMode.DontSkip
     assert test.skip as int == 0
 
-    if args.filter_strings.len > 0:
-        matches_some_filter = False
-        for f = args.filter_strings.ptr; f < args.filter_strings.end(); f++:
-            if strstr(test.path, *f) != NULL:
-                matches_some_filter = True
-                break
-        if not matches_some_filter:
-            assign_skip(&test.skip, SkipMode.SkipSilently)
-
-    if file_content_has_substring(test, args.skip_if_contains):
-        # should this be normal skip or silent skip?
-        # I don't know. Let's be explicit for now, unless that causes problems.
-        assign_skip(&test.skip, SkipMode.SkipNormally)
+    if args.filters.len > 0 and not test_matches_some_filter(test, args.filters):
+        assign_skip(&test.skip, SkipMode.SkipSilently)
+    if test_matches_some_filter(test, args.not_filters):
+        assign_skip(&test.skip, SkipMode.SkipSilently)
 
     assign_skip(&test.skip, get_skip_mode_from_config(test, "skip_mode"))
 

@@ -82,9 +82,9 @@ jobs:
         run: |
           ./joutest --verbose \
             --jou="valgrind -q --leak-check=full --show-leak-kinds=all --error-exitcode=1 --suppressions=$(pwd)/valgrind-suppressions.sup jou --valgrind ${{ matrix.params.opt-level }}" \
-            --skip-if-contains='# Error:' \
-            --skip-if-contains='# ErrorNoLine:' \
-            --skip-if-contains='compiler error in file "'
+            --not-contains='# Error:' \
+            --not-contains='# ErrorNoLine:' \
+            --not-contains='compiler error in file "'
       - name: "Test TOML parser with valgrind"
         if: runner.arch == 'X64'
         run: tests/toml/run.sh --valgrind --jou-flags "${{ matrix.params.opt-level }}"
