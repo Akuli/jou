@@ -1,4 +1,4 @@
-# This file invokes joutest in various different ways.
+# This file invokes joutest in various different ways to select tests to run.
 #
 # This is needed, because joutest can run each file just once, always with the
 # same expected output. So to run joutest multiple times over the same
@@ -19,16 +19,7 @@ def joutest(args: byte*) -> None:
     system(full_command)
 
 
-def main() -> int:
-    # Make sure that current working directory is set properly!!
-    # Otherwise this script could act like a fork bomb.
-    buf: byte[100] = ""
-    f = fopen("baz1.jou", "r")
-    assert f != NULL
-    fgets(buf, sizeof(buf), f)
-    assert starts_with(buf, "# special marker bzzzz11zz1")
-    fclose(f)
-
+def test_not() -> None:
     # Output: run: jou foo.jou
     # Output:  ok  jou foo.jou
     # Output: run: jou bar.jou
@@ -76,5 +67,72 @@ def main() -> int:
     # Output:
     # Output: 1 succeeded
     joutest("-v foo --not baz baz2")
+
+
+def test_contains() -> None:
+    # Output: run: jou baz1.jou
+    # Output:  ok  jou baz1.jou
+    # Output:
+    # Output:
+    # Output: 1 succeeded
+    joutest("-v --contains bzzz")
+
+    # Output: run: jou foo.jou
+    # Output:  ok  jou foo.jou
+    # Output: run: jou baz1.jou
+    # Output:  ok  jou baz1.jou
+    # Output:
+    # Output:
+    # Output: 2 succeeded
+    joutest("-v foo --contains bzzz")
+
+
+def test_not_contains() -> None:
+    # Output: run: jou bar.jou
+    # Output:  ok  jou bar.jou
+    # Output:
+    # Output:
+    # Output: 1 succeeded
+    joutest("-v --not foo --not-contains bzzz --not-contains Z2Z2Z2")
+
+
+def test_nothing_matches() -> None:
+    # Output: joutest error: found no tests whose path contains "asdf" as a substring
+    joutest("asdf")
+    # Output: joutest error: found no tests whose path contains "asdf" or "toot" as a substring
+    joutest("asdf toot")
+    # Output: joutest error: found no tests whose path contains "asdf", "toot" or "lolwat" as a substring
+    joutest("asdf toot lolwat")
+    # Output: .
+    # Output:
+    # Output: 1 succeeded
+    joutest("asdf toot lolwat foo")
+
+    # I didn't implement the more complicated cases because I'm lazy :)
+
+    # Output: joutest error: found no tests that match the given command-line arguments
+    # Output: joutest error: found no tests that match the given command-line arguments
+    # Output: joutest error: found no tests that match the given command-line arguments
+    # Output: joutest error: found no tests that match the given command-line arguments
+    joutest("--contains toot")
+    joutest("asdf --not toot")
+    joutest("asdf --not-contains toot")
+    joutest("asdf --not toot --contains lolwat --not-contains bruh")
+
+
+def main() -> int:
+    # Make sure that current working directory is set properly!!
+    # Otherwise this script could act like a fork bomb.
+    buf: byte[100] = ""
+    f = fopen("baz1.jou", "r")
+    assert f != NULL
+    fgets(buf, sizeof(buf), f)
+    assert starts_with(buf, "# special marker bzzzz11zz1")
+    fclose(f)
+
+    test_not()
+    test_contains()
+    test_not_contains()
+    test_nothing_matches()
 
     return 0
