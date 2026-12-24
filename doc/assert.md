@@ -34,6 +34,31 @@ Please [create an issue on GitHub](https://github.com/Akuli/jou/issues/new)
 if you need a way to disable all asserts when compiling your program.
 
 
+## Top-level assertions
+
+You can also put an `assert` statement outside any function,
+at the top level of a file.
+Top-level assertions are checked at compile time
+instead of when the program runs,
+and you don't need to import `stdlib/assert.jou` to use them.
+The condition must be a `bool`
+that the compiler can evaluate at compile time.
+If it is `False`, compiling the program fails.
+If the compiler cannot evaluate it, compiling also fails,
+with a `cannot evaluate assertion at compile time` error.
+
+This is useful for checking that a file is compiled for the right platform.
+For example, a file that only works on Windows can start with `assert WINDOWS`
+(see [the supported platforms documentation](supported-platforms.md)
+for the platform constants).
+On Linux, `assert not LINUX` at the top level fails to compile
+with an `assertion is False` error:
+
+```python
+assert WINDOWS and MACOS  # Error: assertion is False
+```
+
+
 ## The `jou_assert_fail_handler` global variable
 
 When an assertion fails (that is, the condition of an `assert` statement is `False`),
