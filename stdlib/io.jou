@@ -3,6 +3,12 @@
 
 import "stdlib/intnative.jou"
 
+if WINDOWS:
+    import "stdlib/ascii.jou"
+    import "stdlib/errno.jou"
+    import "stdlib/mem.jou"
+    import "stdlib/utf8.jou"
+
 # Printing to terminal (stdout)
 #
 # You can usually ignore the return values of these functions.
@@ -138,8 +144,37 @@ def get_stderr() -> FILE*:
 # Text files on Windows typically use two bytes "\r\n" for newlines,
 # even though Jou code typically uses "\n". Without "b", the file will
 # convert between "\n" and "\r\n" automatically.
-@public
-declare fopen(path: byte*, mode: byte*) -> FILE*
+if WINDOWS:
+    declare _wfopen(filename: uint16*, mode: uint16*) -> FILE*
+
+    @public
+    @inline
+    def fopen(path: byte*, mode: byte*) -> FILE*:
+        if is_ascii_string(path) and is_ascii_string(mode):
+            # Easy/fast path for simple strings
+            wpath = string_to_windows(path, NULL, 0)
+            wmode = string_to_windows(mode, NULL, 0)
+            f = _wfopen(wpath, wmode)
+            free(wpath)
+            free(wmode)
+            return f
+
+        wpath = string_to_windows(path, NULL, 0)
+        wmode = string_to_windows(mode, NULL, 0)
+        if wpath == NULL or wmode == NULL:
+            free(wpath)
+            free(wmode)
+            return NULL
+        f = _wfopen(wpath, wmode)
+        saved_errno = get_errno()
+        free(wpath)
+        free(wmode)
+        set_errno(saved_errno)
+        return f
+else:
+    @public
+    declare fopen(path: byte*, mode: byte*) -> FILE*
+
 @public
 declare fclose(file: FILE*) -> int  # Call this when done with the file. Return value is not meaningful.
 
