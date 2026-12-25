@@ -533,6 +533,8 @@ class Tokenizer:
                 case '\t':
                     self.file_content_ptr++
                     fail(self.location, "Jou files cannot contain tab characters (use 4 spaces for indentation)")
+                case '?':
+                    fail(self.location, "C-style ternary isn't supported. Use 'foo if cond else bar' instead of 'cond ? foo : bar'")
                 case '\0':
                     token.kind = TokenKind.EndOfFile
                 case (
