@@ -1244,6 +1244,21 @@ class Parser:
         ):
             fail(self.tokens[1].location, "Python-style for loops aren't supported. Use e.g. 'for i = 0; i < 10; i++'")
 
+        # Check if it's "for (i = 0; i < 10; i++)", those are not supported
+        if self.tokens.is_operator("("):
+            depth = 0
+            t = self.tokens
+            while True:
+                if t.is_operator("("):
+                    depth++
+                if t.is_operator(")"):
+                    depth--
+                if depth == 0 or t.kind == TokenKind.EndOfFile:
+                    break
+                if t.is_operator(";"):
+                    fail(self.tokens.location, "for loops shouldn't have parentheses. Use e.g. 'for i = 0; i < 10; i++'")
+                t++
+
         init: AstStatement*
         if self.tokens.is_operator(";"):
             init = NULL
