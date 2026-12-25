@@ -267,6 +267,57 @@ def looks_like_instantiate(t: Token*) -> bool:
     return False
 
 
+# Fails if the next tokens are a C-style cast, e.g. "(int)foo" or "(Foo*)bar".
+#
+# This is not as general as it could be. For example, "(Foo)bar" is not detected,
+# because "(Foo)" alone is a valid expression.
+def fail_if_c_style_cast(t: Token*) -> None:
+    assert t.is_operator("(")
+    type_token = ++t
+
+    is_cast = False
+    if t.kind == TokenKind.Keyword:
+        match t.short_string with strcmp:
+            case (
+                "int" | "int8" | "int16" | "int32" | "int64"
+                | "uint8" | "uint16" | "uint32" | "uint64"
+                | "byte" | "float" | "double" | "bool"
+            ):
+                is_cast = True
+            case "void":
+                is_cast = t[1].is_operator("*")
+            case _:
+                pass
+    elif t.kind == TokenKind.Name:
+        is_cast = t[1].is_operator("*")
+
+    if not is_cast:
+        return
+
+    stars = ""
+    t++
+    if t.is_operator("*"):
+        stars = "*"
+        t++
+        if t.is_operator("*"):
+            stars = "**"
+            t++
+
+    # Let's not suggest a cast for something like "sizeof((int))"
+    if t.is_operator(")") and not t[1].is_operator(")"):
+        msg: byte[500]
+        snprintf(
+            msg,
+            sizeof(msg),
+            "C-style casts aren't supported. Use 'foo as %s%s' instead of '(%s%s)foo'",
+            type_token.short_string,
+            stars,
+            type_token.short_string,
+            stars,
+        )
+        fail(type_token[-1].location, msg)
+
+
 # The multiple cases of "case a | b | c | d:" appear as a nested bitwise OR
 # expression. Here's what this function does to it:
 #
@@ -776,6 +827,7 @@ class Parser:
                     expr.kind = AstExpressionKind.Self
                     self.tokens++
                 elif self.tokens.is_operator("("):
+                    fail_if_c_style_cast(self.tokens)
                     self.tokens++
                     expr = self.parse_expression()
                     self.eat_operator(")", True, "a ')'")
