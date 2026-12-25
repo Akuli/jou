@@ -486,7 +486,7 @@ def flip_paren(c: byte) -> byte:
         case _:
             assert False
 
-def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, temp_allocator: Allocator*) -> None:
+def handle_parentheses(dc: DiagnosticsCollector*, tokens: Slice[Token], temp_allocator: Allocator*) -> None:
     # It's tempting to put here a fixed depth limit here, but it's easier to
     # do this dynamically. If I want to make it impossible to crash the
     # parser, I need recursion limits in the parser anyway, because not all
@@ -498,7 +498,7 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, temp_allocator
     checkpoint = temp_allocator.bytes_allocated
     stack = Slice[Token*]{}  # opening parentheses
 
-    for t = tokens; t.kind != TokenKind.EndOfFile; t++:
+    for t = tokens.ptr; t < tokens.end(); t++:
         if t.is_operator("(") or t.is_operator("[") or t.is_operator("{"):
             stack.append(temp_allocator, t)
         if t.is_operator(")") or t.is_operator("]") or t.is_operator("}"):
@@ -541,18 +541,18 @@ def is_close(t: Token*) -> bool:
 
 
 # This function assumes that the parentheses match already!
-def ignore_whitespace_inside_parentheses(t: Token*) -> None:
-    out = t
+def ignore_whitespace_inside_parentheses(tokens: Slice[Token]*) -> None:
     depth = 0
+    new_len = 0
 
-    for ; t.kind != TokenKind.EndOfFile; t++:
+    for t = tokens.ptr; t < tokens.end(); t++:
         depth += is_open(t) as int
         depth -= is_close(t) as int
         if depth == 0 or (t.kind != TokenKind.Newline and t.kind != TokenKind.Indent):
-            *out++ = *t
+            tokens.ptr[new_len++] = *t
 
     assert depth == 0
-    *out = *t
+    tokens.len = new_len
 
 
 # Jou allows trailing commas absolutely everywhere :)
@@ -574,7 +574,7 @@ def ignore_whitespace_inside_parentheses(t: Token*) -> None:
 
 
 @public
-def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -> Token*:
+def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -> Slice[Token]:
     # There should be a zero byte after the code. That is used to check for end
     # once we confirm there are no zero bytes inside.
     assert code.ptr != NULL
@@ -594,7 +594,6 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
 
         while *state.ptr != '\0':
             next_token = Token{}
-            assert next_token.kind == TokenKind.EndOfFile
 
             prev_ptr = state.ptr
             match *state.ptr:
@@ -647,33 +646,23 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
             # eat all your RAM. Yum yum indeed.
             assert state.ptr > prev_ptr
 
-            assert next_token.kind != TokenKind.EndOfFile
             tokens.append(allocator, next_token)
             just_had_newline = (next_token.kind == TokenKind.Newline)
 
-    # Empty slices cause some issues. For example, how would an editor show an
-    # error that applies to 0 characters?
-    #
-    # Unavoidable for empty file. But otherwise, we should always set it to
-    # something non-empty. Let's use the last token's slice.
-    eof = Token{kind = TokenKind.EndOfFile}
-    if tokens.len == 0:
-        eof.slice = Slice[byte]{ptr = code.end(), len = 0}
-    else:
-        eof.slice = tokens.end()[-1].slice
-    tokens.append(allocator, eof)
+    if tokens.len > 0 and tokens.end()[-1].kind == TokenKind.Newline:
+        tokens.len--
 
     # TODO: Don't create a new allocator just for this. We can use and reset an
     #       allocator as long as it's not the same one that is used for
     #       diagnostics.
     temp_allocator = Allocator{}
-    handle_parentheses(dc, tokens.ptr, &temp_allocator)
+    handle_parentheses(dc, tokens, &temp_allocator)
     temp_allocator.free_everything()
 
-    ignore_whitespace_inside_parentheses(tokens.ptr)
+    ignore_whitespace_inside_parentheses(&tokens)
     #ignore_trailing_commas(tokens.ptr)
 
-    return tokens.ptr
+    return tokens
 
 
 # quick and dirty test
@@ -684,9 +673,6 @@ def main() -> int:
 
     tokens = tokenize(Slice[byte]{ptr = code, len = strlen(code)}, &dc, &allocator)
 
-    for t = tokens; ; t++:
+    for t = tokens.ptr; t < tokens.end(); t++:
         t.print()
-        if t.kind == TokenKind.EndOfFile:
-            break
-
     return 0

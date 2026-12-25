@@ -1,5 +1,19 @@
 # AST = Abstract Syntax Tree = output of parser.
 #
+#
+# Error Handling
+# ~~~~~~~~~~~~~~
+#
+# The AST contains "Error" markers. They should be ignored: they contain
+# nothing useful, and they are created after an error has already been shown.
+# Their purpose is to make error handling in the parser easier: you can just
+# return an error.
+#
+# In enums, "Error" must the first field so that it becomes zero. For example,
+# when parsing an expression, you can do "return AstExpression{}" after showing
+# an error. That creates an expression that will be ignored.
+#
+#
 # Memory Management
 # ~~~~~~~~~~~~~~~~~
 #
@@ -36,7 +50,7 @@ def debug_print(level: int, key: byte*, value: byte*) -> None:
 
 @public
 enum AstTypeKind:
-    Error           # meaning: error message has been shown, just try to avoid producing more
+    Error           # must be first, so that AstType{} represents an error
     BuiltIn         # byte, int, noreturn, None, ...
     Named           # MyClass
     Pointer         # byte*
@@ -58,7 +72,7 @@ class AstType:
 
     # Fat struct: not all fields are used for the same object.
     name: byte*                 # BuiltIn, Named, ArrayOrGeneric (if generic)
-    param_types: Slice[AstType]  # ArrayOrGeneric (if generic), FuncPtr
+    param_types: Slice[AstType] # ArrayOrGeneric (if generic), FuncPtr
     return_type: AstType*       # FuncPtr
     value_type: AstType*        # Pointer, ArrayOrGeneric (if array)
     array_size: AstExpression*  # ArrayOrGeneric (if array)
@@ -95,7 +109,7 @@ class AstNameType:
 
 @public
 enum AstExpressionKind:
-    Error           # meaning: error message has been shown, just try to avoid producing more
+    Error           # must be first, so that AstExpression{} represents an error
     Variable        # foo
     String          # "hello"
     Integer         # 123 (not negative, minus sign is separately)
@@ -152,7 +166,7 @@ class AstExpression:
 
 @public
 enum AstStatementKind:
-    Error           # meaning: error message has been shown, just try to avoid producing more
+    Error           # must be first, so that AstStatement{} represents an error
     Call
     Class
     Declare

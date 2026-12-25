@@ -3,6 +3,7 @@ import "stdlib/ascii.jou"
 import "stdlib/intnative.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
+import "stdlib/utf8.jou"
 
 import "../allocator.jou"
 import "../big_buffer.jou"
@@ -14,15 +15,16 @@ import "./tokenizer.jou"
 
 class ParserState:
     dc: DiagnosticsCollector*
-    token: Token*  # pointer to array of tokens terminated by end of file token
     allocator: Allocator*  # used to allocate each AST node and such
     indent_level: int
 
+    # These are here only for some special cases. Rarely used.
+    the_entire_source_code: Slice[byte]
+    all_tokens: Slice[Token]
+
 
 def error(state: ParserState*, start: Token*, end: Token*, text: byte*) -> None:
-    assert start <= end
-    if start == end:
-        return
+    assert start < end
 
     # If any of the tokens is an error token, some error has been shown already
     for t = start; t < end; t++:
@@ -33,427 +35,509 @@ def error(state: ParserState*, start: Token*, end: Token*, text: byte*) -> None:
     slice.set_end(end[-1].slice.end())
     state.dc.add_error(slice, text)
 
-def error1(state: ParserState*, text: byte*) -> None:
-    error(state, &state.token[0], &state.token[1], text)
+def error1(state: ParserState*, token: Token*, text: byte*) -> None:
+    error(state, token, &token[1], text)
+
+def error_at_position(state: ParserState*, pos: byte*, text: byte*) -> None:
+    assert pos >= state.the_entire_source_code.ptr
+    assert pos <= state.the_entire_source_code.end()
+    assert state.the_entire_source_code.len > 0
+
+    error_start = pos
+    error_end = pos
+
+    # Span one character back and forth to make sure it's visible.
+    # Avoid going beyond file content or into middle of UTF-8 character.
+    # TODO: big ol pile o tests...
+    if error_start > state.the_entire_source_code.ptr:
+        error_start--
+        while error_start > state.the_entire_source_code.ptr and is_utf8_continuation(*error_start):
+            error_start--
+    if error_end < state.the_entire_source_code.end():
+        error_end++
+        while error_end < state.the_entire_source_code.end() and is_utf8_continuation(*error_end):
+            error_end++
+
+    # TODO: easier way to construct slice from start and end?
+    slice = Slice[byte]{ptr = error_start, len = (error_end as intnative) - (error_start as intnative)}
+    assert slice.len > 0
+
+    state.dc.add_error(slice, text)
 
 
-# To avoid going beyond the tokens, it's important that all skip_...()
-# functions check for EndOfFile.
-def skip_to_end_of_line(t: Token**) -> None:
-    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline:
-        ++*t
-
-def skip_to_next_line(t: Token**) -> None:
-    skip_to_end_of_line(t)
-    if (*t).kind == TokenKind.Newline:
-        ++*t
-
-def skip_to_op(t: Token**, op: byte*) -> None:
-    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline and not (*t).is_operator(op):
-        ++*t
-
-# TODO(Jou): some better way to handle this?
-def skip_to_op2(t: Token**, op1: byte*, op2: byte*) -> None:
-    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline and not (*t).is_operator(op1) and not (*t).is_operator(op2):
-        ++*t
-
-
-def skip_to_end_of_line_with_error(state: ParserState*, text: byte*) -> None:
-    save = state.token
-    skip_to_end_of_line(&state.token)
-    error(state, save, state.token, text)
-
-# Return values:
+## To avoid going beyond the tokens, it's important that all skip_...()
+## functions check for EndOfFile.
+#def skip_to_end_of_line(t: Token**) -> None:
+#    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline:
+#        ++*t
+#
+#def skip_to_next_line(t: Token**) -> None:
+#    skip_to_end_of_line(t)
+#    if (*t).kind == TokenKind.Newline:
+#        ++*t
+#
+#def skip_to_op(t: Token**, op: byte*) -> None:
+#    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline and not (*t).is_operator(op):
+#        ++*t
+#
+## TODO(Jou): some better way to handle this?
+#def skip_to_op2(t: Token**, op1: byte*, op2: byte*) -> None:
+#    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline and not (*t).is_operator(op1) and not (*t).is_operator(op2):
+#        ++*t
+#
+#
+#def skip_to_end_of_line_with_error(state: ParserState*, text: byte*) -> None:
+#    save = state.token
+#    skip_to_end_of_line(&state.token)
+#    error(state, save, state.token, text)
+#
+## Return values:
 #
 #   True: operator was found (perhaps after skipping some tokens and adding error to them)
 #   False: no such operator on this line of code, nothing was done
-def skip_to_op_with_error(state: ParserState*, op: byte*, text: byte*) -> bool:
-    t = state.token
-    skip_to_op(&t, op)
-    if not t.is_operator(op):
-        return False
-    error(state, state.token, t, text)
-    state.token = t
-    return True
-
-
-def expected_got_error(state: ParserState*, expected: byte*) -> None:
-    got: byte[200]
-    match state.token.kind:
-        case TokenKind.Error:
-            return  # an error has been added already when tokenizing
-        case TokenKind.EndOfFile:
-            got = "end of file"
-        case TokenKind.Byte:
-            got = "a byte literal"
-        case TokenKind.Integer:
-            got = "an integer"
-        case TokenKind.Double:
-            got = "a double constant"
-        case TokenKind.String:
-            got = "a string"
-        case TokenKind.Name:
-            snprintf(got, sizeof(got), "a variable name '%.*s'", state.token.slice.len as int, state.token.slice.ptr)
-        case TokenKind.Keyword:
-            snprintf(got, sizeof(got), "the '%.*s' keyword", state.token.slice.len as int, state.token.slice.ptr)
-        case TokenKind.Decorator:
-            got = "a decorator"
-        case TokenKind.Newline:
-            got = "end of line"
-        case TokenKind.Indent:
-            got = "indentation"
-        case TokenKind.Operator:
-            snprintf(got, sizeof(got), "'%.*s'", state.token.slice.len as int, state.token.slice.ptr)
-
-    snprintf(big_buffer, sizeof(big_buffer), "expected %s, got %s", expected, got)
-    error1(state, big_buffer)
-
-
-# name(arg1: type1, arg2: type2) -> returntype
+#def skip_to_op_with_error(state: ParserState*, op: byte*, text: byte*) -> bool:
+#    t = state.token
+#    skip_to_op(&t, op)
+#    if not t.is_operator(op):
+#        return False
+#    error(state, state.token, t, text)
+#    state.token = t
+#    return True
 #
-# Returns False if the signature is so broken that it's probably best to not
-# complain about whatever comes after it.
-def parse_signature(state: ParserState*, out: AstStatement*) -> bool:
-    # Anything with a signature always has a return type, set it to error for now
-    out.return_type = state.allocator.alloc(sizeof(*out.return_type))
-    *out.return_type = AstType{kind = AstTypeKind.Error}
-
-    assert out.name == NULL  # be prepared to handle this elsewhere...
-
-    if state.token.kind != TokenKind.Name:
-        # TODO: test this error
-        expected_got_error(state, "a function name")
-        return False
-    out.name = (state.token++).source_string(state.allocator)
-
-    if not state.token.is_operator("("):
-        error1(state, "missing '(' after function name")
-        return False
-
-    # Let's try to parse the parameters
-    state.token++
-    while not state.token.is_operator(")"):
-        # TODO: parse parameter properly
-        skip_to_op2(&state.token, ",", ")")
-
-        if not state.token.is_operator(","):
-            break
-        state.token++
-
-    if not state.token.is_operator(")"):
-        # TODO: test this error
-        expected_got_error(state, "a ')' to end the function parameters")
-        return False
-    state.token++
-
-    if not state.token.is_operator("->"):
-        error1(state, "after ')', there should be '->' and a return type, or '-> None' if the function doesn't return anything")
-        return False
-    state.token++
-
-    # TODO: parse type properly
-    skip_to_op(&state.token, ":")
-
-    return True
-
-
-def parse_string(state: ParserState*) -> byte*:
-    assert state.token.kind == TokenKind.String
-    # TODO: do this properly!!! handle escapes etc
-    result = (state.token++).source_string(state.allocator)
-    result[0] = ' '
-    result[strlen(result)-1] = ' '
-    trim_ascii_whitespace(result)
-
-    return result
-
-
-def parse_names_and_type(state: ParserState*) -> AstStatement:
-    assert state.token.kind == TokenKind.Name
-
-    stmt = AstStatement{kind = AstStatementKind.NamesAndType}
-    stmt.names.append(state.allocator, (state.token++).source_string(state.allocator))
-
-    # TODO: test this case: "x, : int"
-    # For example, this error would be bad because the user thinks that there can be only one variable name
-    #   expected e.g. 'x: int', got ','
-    while state.token.is_operator(","):
-        state.token++
-        if state.token.kind != TokenKind.Name:
-            # TODO: this good error?
-            # TODO: test this error
-            expected_got_error(state, "a name")
-            skip_to_op(&state.token, ":")
-            if not state.token.is_operator(":"):
-                # TODO: test this
-                # there's no ':', so it's pretty broken, we already showed an error
-                return AstStatement{kind = AstStatementKind.Error}
-            break
-        stmt.names.append(state.allocator, (state.token++).source_string(state.allocator))
-
-    state.token.print()
-
-    if not state.token.is_operator(":"):
-        # Put the actual variable names in the error message
-        # TODO: test this
-        prefix = "the ':' of e.g. '"
-        suffix = ": int'"
-
-        message = Slice[byte]{}
-        message.extend(state.allocator, Slice[byte]{ptr = prefix, len = strlen(prefix)})
-        for i = 0; i < stmt.names.len; i++:
-            if i > 0:
-                message.extend(state.allocator, Slice[byte]{ptr = ", ", len = 2})
-            message.extend(state.allocator, Slice[byte]{ptr = stmt.names.ptr[i], len = strlen(stmt.names.ptr[i])})
-        message.extend(state.allocator, Slice[byte]{ptr = suffix, len = strlen(suffix)})
-        message.append(state.allocator, '\0')
-
-        expected_got_error(state, message.ptr)
-        return AstStatement{kind = AstStatementKind.Error}
-    state.token++
-
-    stmt.type = state.allocator.alloc(sizeof(*stmt.type))
-    *stmt.type = AstType{kind = AstTypeKind.Error}  # TODO: actually parse type
-    skip_to_end_of_line(&state.token)
-    return stmt
-
-
-def parse_integer(state: ParserState*) -> AstExpression:
-    assert state.token.kind == TokenKind.Integer
-    assert state.token.slice.len > 0
-
-    # TODO: This is all sorts of wrong, adapt the actual logic from compiler
-    digits: byte[30]
-    snprintf(digits, sizeof(digits), "%.*s", state.token.slice.len as int, state.token.slice.ptr)
-    digits2: byte[30]
-    sprintf(digits2, "%d", atoi(digits))
-    if strcmp(digits, digits2) != 0:
-        error1(state, "not a valid integer")
-        result = AstExpression{kind = AstExpressionKind.Error}
-    else:
-        result = AstExpression{kind = AstExpressionKind.Integer, integer = atoi(digits) as uint64}
-
-    state.token++
-    return result
-
-def parse_variable(state: ParserState*) -> AstExpression:
-    assert state.token.kind == TokenKind.Name
-    return AstExpression{kind = AstExpressionKind.Variable, name = (state.token++).source_string(state.allocator)}
-
-def parse_elementary_expression(state: ParserState*) -> AstExpression:
-    match state.token.kind:
-        case TokenKind.Integer:
-            return parse_integer(state)
-        case TokenKind.Name:
-            return parse_variable(state)
-        case _:
-            expected_got_error(state, "an expression")
-            state.token++
-            return AstExpression{kind = AstExpressionKind.Error}
-
-
-def parse_call(state: ParserState*, func: AstExpression) -> AstExpression:
-    assert state.token.is_operator("(")
-    state.token++
-
-    result = AstExpression{kind = AstExpressionKind.Call}
-
-    result.function = state.allocator.alloc(sizeof(*result.function))
-    *result.function = func
-
-    while not state.token.is_operator(")"):
-        arg = parse_expression(state)  # TODO: recursion depth limit
-        result.args.append(state.allocator, arg)
-
-        if not state.token.is_operator(","):
-            break
-        state.token++
-
-    if not state.token.is_operator(")"):
-        expected_got_error(state, "')' to end the arguments")
-        return AstExpression{kind = AstExpressionKind.Error}
-    state.token++
-
-    return result
-
-def parse_expression_with_calls(state: ParserState*) -> AstExpression:
-    result = parse_elementary_expression(state)
-    while state.token.is_operator("("):
-        result = parse_call(state, result)
-    return result
-
-
-def parse_expression(state: ParserState*) -> AstExpression:
-    return parse_expression_with_calls(state)
-
-
-def parse_import(state: ParserState*) -> AstStatement:
-    assert state.token.is_keyword("import")
-    state.token++
-    stmt = AstStatement{kind = AstStatementKind.Def}
-
-    if state.token.kind != TokenKind.String:
-        # TODO: test this error
-        expected_got_error(state, "a string to specify the file name")
-        return AstStatement{kind = AstStatementKind.Error}
-    stmt.path = parse_string(state)
-    if stmt.path == NULL:
-        stmt.kind = AstStatementKind.Error
-    return stmt
-
-def parse_pass(state: ParserState*) -> AstStatement:
-    assert state.token.is_keyword("pass")
-    state.token++
+#
+#def expected_got_error(state: ParserState*, expected: byte*) -> None:
+#    got: byte[200]
+#    match state.token.kind:
+#        case TokenKind.Error:
+#            return  # an error has been added already when tokenizing
+#        case TokenKind.EndOfFile:
+#            got = "end of file"
+#        case TokenKind.Byte:
+#            got = "a byte literal"
+#        case TokenKind.Integer:
+#            got = "an integer"
+#        case TokenKind.Double:
+#            got = "a double constant"
+#        case TokenKind.String:
+#            got = "a string"
+#        case TokenKind.Name:
+#            snprintf(got, sizeof(got), "a variable name '%.*s'", state.token.slice.len as int, state.token.slice.ptr)
+#        case TokenKind.Keyword:
+#            snprintf(got, sizeof(got), "the '%.*s' keyword", state.token.slice.len as int, state.token.slice.ptr)
+#        case TokenKind.Decorator:
+#            got = "a decorator"
+#        case TokenKind.Newline:
+#            got = "end of line"
+#        case TokenKind.Indent:
+#            got = "indentation"
+#        case TokenKind.Operator:
+#            snprintf(got, sizeof(got), "'%.*s'", state.token.slice.len as int, state.token.slice.ptr)
+#
+#    snprintf(big_buffer, sizeof(big_buffer), "expected %s, got %s", expected, got)
+#    error1(state, big_buffer)
+#
+#
+## name(arg1: type1, arg2: type2) -> returntype
+#
+## Returns False if the signature is so broken that it's probably best to not
+## complain about whatever comes after it.
+#def parse_signature(state: ParserState*, out: AstStatement*) -> bool:
+#    # Anything with a signature always has a return type, set it to error for now
+#    out.return_type = state.allocator.alloc(sizeof(*out.return_type))
+#    *out.return_type = AstType{}
+#
+#    assert out.name == NULL  # be prepared to handle this elsewhere...
+#
+#    if state.token.kind != TokenKind.Name:
+#        # TODO: test this error
+#        expected_got_error(state, "a function name")
+#        return False
+#    out.name = (state.token++).source_string(state.allocator)
+#
+#    if not state.token.is_operator("("):
+#        error1(state, "missing '(' after function name")
+#        return False
+#
+#    # Let's try to parse the parameters
+#    state.token++
+#    while not state.token.is_operator(")"):
+#        # TODO: parse parameter properly
+#        skip_to_op2(&state.token, ",", ")")
+#
+#        if not state.token.is_operator(","):
+#            break
+#        state.token++
+#
+#    if not state.token.is_operator(")"):
+#        # TODO: test this error
+#        expected_got_error(state, "a ')' to end the function parameters")
+#        return False
+#    state.token++
+#
+#    if not state.token.is_operator("->"):
+#        error1(state, "after ')', there should be '->' and a return type, or '-> None' if the function doesn't return anything")
+#        return False
+#    state.token++
+#
+#    # TODO: parse type properly
+#    skip_to_op(&state.token, ":")
+#
+#    return True
+#
+#
+#def parse_string(state: ParserState*) -> byte*:
+#    assert state.token.kind == TokenKind.String
+#    # TODO: do this properly!!! handle escapes etc
+#    result = (state.token++).source_string(state.allocator)
+#    result[0] = ' '
+#    result[strlen(result)-1] = ' '
+#    trim_ascii_whitespace(result)
+#
+#    return result
+#
+#
+#def parse_names_and_type(state: ParserState*) -> AstStatement:
+#    assert state.token.kind == TokenKind.Name
+#
+#    stmt = AstStatement{kind = AstStatementKind.NamesAndType}
+#    stmt.names.append(state.allocator, (state.token++).source_string(state.allocator))
+#
+#    # TODO: test this case: "x, : int"
+#    # For example, this error would be bad because the user thinks that there can be only one variable name
+#    #   expected e.g. 'x: int', got ','
+#    while state.token.is_operator(","):
+#        state.token++
+#        if state.token.kind != TokenKind.Name:
+#            # TODO: this good error?
+#            # TODO: test this error
+#            expected_got_error(state, "a name")
+#            skip_to_op(&state.token, ":")
+#            if not state.token.is_operator(":"):
+#                # TODO: test this
+#                # there's no ':', so it's pretty broken, we already showed an error
+#                return AstStatement{}
+#            break
+#        stmt.names.append(state.allocator, (state.token++).source_string(state.allocator))
+#
+#    state.token.print()
+#
+#    if not state.token.is_operator(":"):
+#        # Put the actual variable names in the error message
+#        # TODO: test this
+#        prefix = "the ':' of e.g. '"
+#        suffix = ": int'"
+#
+#        message = Slice[byte]{}
+#        message.extend(state.allocator, Slice[byte]{ptr = prefix, len = strlen(prefix)})
+#        for i = 0; i < stmt.names.len; i++:
+#            if i > 0:
+#                message.extend(state.allocator, Slice[byte]{ptr = ", ", len = 2})
+#            message.extend(state.allocator, Slice[byte]{ptr = stmt.names.ptr[i], len = strlen(stmt.names.ptr[i])})
+#        message.extend(state.allocator, Slice[byte]{ptr = suffix, len = strlen(suffix)})
+#        message.append(state.allocator, '\0')
+#
+#        expected_got_error(state, message.ptr)
+#        return AstStatement{}
+#    state.token++
+#
+#    stmt.type = state.allocator.alloc(sizeof(*stmt.type))
+#    *stmt.type = AstType{}  # TODO: actually parse type
+#    skip_to_end_of_line(&state.token)
+#    return stmt
+#
+#
+#def parse_integer(state: ParserState*) -> AstExpression:
+#    assert state.token.kind == TokenKind.Integer
+#    assert state.token.slice.len > 0
+#
+#    # TODO: This is all sorts of wrong, adapt the actual logic from compiler
+#    digits: byte[30]
+#    snprintf(digits, sizeof(digits), "%.*s", state.token.slice.len as int, state.token.slice.ptr)
+#    digits2: byte[30]
+#    sprintf(digits2, "%d", atoi(digits))
+#    if strcmp(digits, digits2) != 0:
+#        error1(state, "not a valid integer")
+#        result = AstExpression{}
+#    else:
+#        result = AstExpression{kind = AstExpressionKind.Integer, integer = atoi(digits) as uint64}
+#
+#    state.token++
+#    return result
+#
+#def parse_variable(state: ParserState*) -> AstExpression:
+#    assert state.token.kind == TokenKind.Name
+#    return AstExpression{kind = AstExpressionKind.Variable, name = (state.token++).source_string(state.allocator)}
+#
+#def parse_elementary_expression(state: ParserState*) -> AstExpression:
+#    match state.token.kind:
+#        case TokenKind.Integer:
+#            return parse_integer(state)
+#        case TokenKind.Name:
+#            return parse_variable(state)
+#        case _:
+#            expected_got_error(state, "an expression")
+#            state.token++
+#            return AstExpression{}
+#
+#
+#def parse_call(state: ParserState*, func: AstExpression) -> AstExpression:
+#    assert state.token.is_operator("(")
+#    state.token++
+#
+#    result = AstExpression{kind = AstExpressionKind.Call}
+#
+#    result.function = state.allocator.alloc(sizeof(*result.function))
+#    *result.function = func
+#
+#    while not state.token.is_operator(")"):
+#        arg = parse_expression(state)  # TODO: recursion depth limit
+#        result.args.append(state.allocator, arg)
+#
+#        if not state.token.is_operator(","):
+#            break
+#        state.token++
+#
+#    if not state.token.is_operator(")"):
+#        expected_got_error(state, "')' to end the arguments")
+#        return AstExpression{}
+#    state.token++
+#
+#    return result
+#
+#def parse_expression_with_calls(state: ParserState*) -> AstExpression:
+#    result = parse_elementary_expression(state)
+#    while state.token.is_operator("("):
+#        result = parse_call(state, result)
+#    return result
+#
+#
+#def parse_expression(state: ParserState*) -> AstExpression:
+#    return parse_expression_with_calls(state)
+#
+#
+#def parse_import(state: ParserState*) -> AstStatement:
+#    assert state.token.is_keyword("import")
+#    state.token++
+#    stmt = AstStatement{kind = AstStatementKind.Def}
+#
+#    if state.token.kind != TokenKind.String:
+#        # TODO: test this error
+#        expected_got_error(state, "a string to specify the file name")
+#        return AstStatement{}
+#    stmt.path = parse_string(state)
+#    if stmt.path == NULL:
+#        stmt.kind = AstStatementKind.Error
+#    return stmt
+#
+def parse_pass(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
+    assert start < end
+    assert start.is_keyword("pass")
+    if &start[1] < end:
+        error(state, &start[1], end, "there shouldn't be anything 'pass'")
     return AstStatement{kind = AstStatementKind.Pass}
 
-def parse_return(state: ParserState*) -> AstStatement:
-    assert state.token.is_keyword("return")
-    state.token++
+#def parse_return(state: ParserState*) -> AstStatement:
+#    assert state.token.is_keyword("return")
+#    state.token++
+#
+#    ret: AstExpression* = state.allocator.alloc(sizeof(*ret))
+#    *ret = parse_expression(state)
+#    return AstStatement{kind = AstStatementKind.Return, return_value = ret}
 
-    ret: AstExpression* = state.allocator.alloc(sizeof(*ret))
-    *ret = parse_expression(state)
-    return AstStatement{kind = AstStatementKind.Return, return_value = ret}
+def parse_oneline_statement(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
+    assert start < end
+    for p = start; p < end; p++:
+        assert p.kind != TokenKind.Newline
 
-def parse_oneline_statement(state: ParserState*, its_supposed_to_be_the_whole_line: bool) -> AstStatement:
-    stmt = AstStatement{kind = AstStatementKind.Error}
-
-    match state.token.kind:
+    match start.kind:
         case TokenKind.Keyword:
-            if state.token.is_keyword("import"):
-                return parse_import(state)
-            if state.token.is_keyword("pass"):
-                return parse_pass(state)
-            if state.token.is_keyword("return"):
-                return parse_return(state)
-        case TokenKind.Name:
-            if state.token[1].is_operator(",") or state.token[1].is_operator(":"):
-                return parse_names_and_type(state)
+#            if state.token.is_keyword("import"):
+#                return parse_import(state, start, end)
+            if start.is_keyword("pass"):
+                return parse_pass(state, start, end)
+#            if state.token.is_keyword("return"):
+#                return parse_return(state)
+#        case TokenKind.Name:
+#            if state.token[1].is_operator(",") or state.token[1].is_operator(":"):
+#                return parse_names_and_type(state)
         case _:
             pass
 
-    # If we get here, we couldn't parse it at all.
-    if its_supposed_to_be_the_whole_line:
-        # TODO: test this error
-        skip_to_end_of_line_with_error(state, "not a valid statement")
-    else:
-        # TODO: test this error
-        error1(state, "not a valid statement")
-        state.token++
-    return AstStatement{kind = AstStatementKind.Error}
+    error(state, start, end, "not a valid statement")
+    return AstStatement{}
 
 
-def parse_class(state: ParserState*) -> AstStatement:
-    assert state.token.is_keyword("class")
-    state.token++
+def parse_class(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
+    assert start < end
+    assert start.is_keyword("class")
     stmt = AstStatement{kind = AstStatementKind.Class}
 
-    if state.token.kind == TokenKind.Name:
-        stmt.name = (state.token++).source_string(state.allocator)
-        parse_colon_before_indented_body(state)
-    else:
-        # TODO: test this error
-        expected_got_error(state, "a name for the class")
-        stmt.kind = AstStatementKind.Error
-        skip_to_next_line(&state.token)
+    name_start = &start[1]
+    name_end = start
+    while name_end < end and name_end.kind != TokenKind.Newline and not name_end.is_operator(":"):
+        name_end++
 
-    stmt.body = parse_indented_body(state)
+    if name_start == name_end:
+        error1(state, start, "missing class name")
+        return AstStatement{}
+    if name_end != &name_start[1] or name_start.kind != TokenKind.Name:
+        error(state, name_start, name_end, "invalid class name")
+        return AstStatement{}
+
+    stmt.name = name_start.source_string(state.allocator)
+    stmt.body = parse_indented_block(state, name_end, end)
     return stmt
 
-def parse_def(state: ParserState*) -> AstStatement:
-    assert state.token.is_keyword("def")
-    state.token++
-    stmt = AstStatement{kind = AstStatementKind.Def}
+#def parse_def(state: ParserState*) -> AstStatement:
+#    assert state.token.is_keyword("def")
+#    state.token++
+#    stmt = AstStatement{kind = AstStatementKind.Def}
+#
+#    if parse_signature(state, &stmt):
+#        parse_colon_before_indented_body(state)
+#    else:
+#        skip_to_next_line(&state.token)
+#    stmt.body = parse_indented_body(state)
+#    return stmt
+#
+def parse_statement(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
+    assert start < end
 
-    if parse_signature(state, &stmt):
-        parse_colon_before_indented_body(state)
-    else:
-        skip_to_next_line(&state.token)
-    stmt.body = parse_indented_body(state)
-    return stmt
+    # We could check whether the statement is multiline or single-line by
+    # looking for newline tokens in the range, but that wouldn't work very
+    # nicely when the user is in the middle of writing "if foo:" and there's
+    # no body after it yet.
 
-def parse_statement(state: ParserState*) -> AstStatement:
-    match state.token.kind:
+    match start.kind:
         case TokenKind.Keyword:
-            if state.token.is_keyword("class"):
-                return parse_class(state)
-            if state.token.is_keyword("def"):
-                return parse_def(state)
+            if start.is_keyword("class"):
+                return parse_class(state, start, end)
+#            if start.is_keyword("def"):
+#                return parse_def(state, start, end)
+            pass
         case _:
             pass
 
-    old_error_count = state.dc.out.len
-    stmt = parse_oneline_statement(state, True)
+    # Maybe just the first line is valid as a statement? Happens if there's
+    # indented code where there shouldn't be.
+    first_line_end = start
+    while first_line_end < end and first_line_end.kind != TokenKind.Newline:
+        first_line_end++
 
-    if state.dc.out.len > old_error_count:
-        # Something is already wrong, user probably doesn't want more syntax
-        # errors on the same line
-        skip_to_next_line(&state.token)
-        stmt.body = parse_indented_body(state)  # useful for e.g. misspelled "wihle foo:"
-    else:
-        # TODO: test this error
-        skip_to_end_of_line_with_error(state, "unexpected code at end of line")
-        if state.token.kind == TokenKind.Newline:
-            state.token++
+    result = parse_oneline_statement(state, start, first_line_end)
+    if result.kind != AstStatementKind.Error and first_line_end < end:
+        # First line is a statement, but the given "statement" is multiple
+        # lines. If I've done everything right, the second line is indented
+        # more than the first.
+        indent = &first_line_end[1]
+        assert indent < end
+        assert indent.kind == TokenKind.Indent
+        assert indent.slice.len > state.indent_level
+        state.dc.add_error(
+            Slice[byte]{ptr = &indent.slice.ptr[state.indent_level], len = indent.slice.len - state.indent_level},
+            "this line shouldn't be indented more than the line before it",
+        )
 
-    return stmt
-
-
-def parse_colon_before_indented_body(state: ParserState*) -> None:
-    # TODO: test this error
-    if skip_to_op_with_error(state, ":", "unexpected code before ':'"):
-        state.token++
-        # TODO: test this error
-        skip_to_end_of_line_with_error(state, "there cannot be code after ':' on the same line, put it on the next line instead")
-    elif state.token.kind == TokenKind.Newline:
-        # TODO: test this
-        error1(state, "missing ':'")
-    else:
-        # TODO: test this
-        skip_to_end_of_line_with_error(state, "there should be ':' followed by a new line with more indentation")
-
-    assert state.token.kind == TokenKind.Newline or state.token.kind == TokenKind.EndOfFile
-    if state.token.kind == TokenKind.Newline:
-        state.token++
-
-    if not (state.token.kind == TokenKind.Indent and state.token.slice.len > state.indent_level):
-        error1(state, "the next line after ':' should be indented")
-
-# Does not check whether there is actually indented code where this is going.
-# In some error cases there isn't, and this returns empty array with no errors.
-#
-# Usually parse_colon_before_indented_body() does that checking.
-def parse_indented_body(state: ParserState*) -> Slice[AstStatement]:
-    old_indent_level = state.indent_level
-    state.indent_level += 4
-
-    result = Slice[AstStatement]{}
-    while state.token.kind == TokenKind.Indent and state.token.slice.len > old_indent_level:
-        if state.token.slice.len == state.indent_level:
-            state.token++
-            stmt = parse_statement(state)
-            assert state.indent_level == old_indent_level + 4  # If this fails, you forgot to restore it somewhere
-        else:
-            if state.token.slice.len % 4 == 0:
-                # TODO: test this error
-                error1(state, "unexpected indentation")
-            else:
-                # TODO: test this error
-                error1(state, "indentation must be a multiple of 4 spaces")
-            stmt = AstStatement{kind = AstStatementKind.Error}
-            skip_to_end_of_line(&state.token)
-            if state.token.kind != TokenKind.EndOfFile:
-                state.token++
-        result.append(state.allocator, stmt)
-
-    state.indent_level = old_indent_level
     return result
 
 
-def parse_file(state: ParserState*) -> Ast:
+# Checks whether there's ":" and newline, emits at most one error.
+# Unlike many other things here, allows empty slice (start == end)
+def check_start_of_indented_block(state: ParserState*, start: Token*, end: Token*) -> bool:
+    assert start <= end
+    assert start > state.all_tokens.ptr  # start[-1] is a thing
+
+    if start == end or not start.is_operator(":"):
+        error_at_position(state, start[-1].slice.end(), "missing ':'")
+        return False
+    colon = start++
+
+    first_line_end = start
+    while first_line_end < end and first_line_end.kind != TokenKind.Newline:
+        first_line_end++
+    if first_line_end > start:
+        error(state, start, first_line_end, "you cannot put code after ':' on the same line")
+        return False
+
+    assert start == end or start.kind == TokenKind.Newline
+    if start == end or &start[1] == end:
+        # There's no newline at all, or nothing after it
+        error_at_position(state, colon.slice.end(), "there must be an indented line of code after ':'")
+        return False
+
+    return True
+
+
+def parse_indented_block(state: ParserState*, start: Token*, end: Token*) -> Slice[AstStatement]:
+    it_looked_ok = check_start_of_indented_block(state, start, end)
+
+    while start < end and start.kind != TokenKind.Newline:
+        start++
+    if start < end:
+        assert start.kind == TokenKind.Newline
+        start++
+
+    if start == end:
+        assert not it_looked_ok  # error was already added
+        return Slice[AstStatement]{}
+
+    # We may get here even if an error was added. That's good: even if the ":"
+    # is missing, we check everything else.
+
+    state.indent_level += 4
+
+    result = Slice[AstStatement]{}  # TODO: split the tokens up into statements, reuse code
+
+    state.indent_level -= 4
+    return result
+
+
+#def parse_indented_body(state: ParserState*) -> Slice[AstStatement]:
+#    old_indent_level = state.indent_level
+#    state.indent_level += 4
+#
+#    result = Slice[AstStatement]{}
+#    while state.token.kind == TokenKind.Indent and state.token.slice.len > old_indent_level:
+#        if state.token.slice.len == state.indent_level:
+#            state.token++
+#            stmt = parse_statement(state)
+#            assert state.indent_level == old_indent_level + 4  # If this fails, you forgot to restore it somewhere
+#        else:
+#            if state.token.slice.len % 4 == 0:
+#                # TODO: test this error
+#                error1(state, "unexpected indentation")
+#            else:
+#                # TODO: test this error
+#                error1(state, "indentation must be a multiple of 4 spaces")
+#            stmt = AstStatement{}
+#            skip_to_end_of_line(&state.token)
+#            if state.token.kind != TokenKind.EndOfFile:
+#                state.token++
+#        result.append(state.allocator, stmt)
+#
+#    state.indent_level = old_indent_level
+#    return result
+#
+#
+def parse_file(state: ParserState*, start: Token*, end: Token*) -> Ast:
     ast = Ast{}
 
-    while state.token.kind != TokenKind.EndOfFile:
-        ast.body.append(state.allocator, parse_statement(state))
+    if start < end and start.kind == TokenKind.Indent:
+        error1(state, start, "the first line of the file cannot be indented")
+        start++
+
+    if start < end:
+        assert start.kind != TokenKind.Newline
+        assert end[-1].kind != TokenKind.Newline
+
+        # Separate it into statements according to where newlines are.
+        # Newlines with indentation after them don't count.
+        just_after_last_newline = start
+        for p = start; p < end; p++:
+            if p.kind == TokenKind.Newline and not (&p[1] < end and p[1].kind == TokenKind.Indent):
+                ast.body.append(state.allocator, parse_statement(state, just_after_last_newline, p))
+                just_after_last_newline = &p[1]
+        ast.body.append(state.allocator, parse_statement(state, just_after_last_newline, end))
 
     return ast
 
@@ -463,16 +547,20 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
     temp_allocator = Allocator{}
     tokens = tokenize(code, dc, &temp_allocator)
 
-    state = ParserState{dc = dc, token = tokens, allocator = allocator}
-    ast = parse_file(&state)
+    state = ParserState{
+        dc = dc,
+        allocator = allocator,
+        the_entire_source_code = code,
+        all_tokens = tokens,
+    }
+    ast = parse_file(&state, tokens.ptr, tokens.end())
 
     temp_allocator.free_everything()
     return ast
 
 
-# quick and dirty test
 def main() -> int:
-    code = "x, y"
+    code = "class Foo  # lol"
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}
