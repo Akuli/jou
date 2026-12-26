@@ -96,8 +96,13 @@ if ! timeout 5 ../ssh.sh echo hello; then
         sleep 1
         kill -0 $qemu_pid  # Stop if qemu dies
     done
+
+    # Checking this twice. For whatever reason, sometimes first attempt fails
+    # even though setup has been done. Maybe NetBSD shows "login:" before
+    # sshd is ready to receive a connection?
     echo "Checking again if ssh works..."
-    if ! timeout 5 ../ssh.sh echo hello; then
+    if ! timeout 5 ../ssh.sh echo hello \
+    && ! timeout 5 ../ssh.sh echo hello; then
         echo "ssh doesn't work. Let's set it up using serial port."
         # Log in as root and set up ssh key
         echo "root
