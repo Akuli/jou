@@ -1,4 +1,5 @@
 import "stdlib/assert.jou"
+import "stdlib/ascii.jou"
 import "stdlib/intnative.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
@@ -212,27 +213,16 @@ def parse_signature(state: ParserState*, start: Token*, end: Token*, out: AstSta
     *out.return_type = parse_type(state, &arrow[1], end)
 
 
-#    if not state.token.is_operator("->"):
-#        error1(state, "")
-#        return False
-#    state.token++
-#
-#    # TODO: parse type properly
-#    skip_to_op(&state.token, ":")
-#
-#    return True
-#
-#
-#def parse_string(state: ParserState*) -> byte*:
-#    assert state.token.kind == TokenKind.String
-#    # TODO: do this properly!!! handle escapes etc
-#    result = (state.token++).source_string(state.allocator)
-#    result[0] = ' '
-#    result[strlen(result)-1] = ' '
-#    trim_ascii_whitespace(result)
-#
-#    return result
-#
+def parse_string(state: ParserState*, t: Token*) -> byte*:
+    assert t.kind == TokenKind.String
+    # TODO: do this properly!!! handle escapes etc
+    result = t.source_string(state.allocator)
+    result[0] = ' '
+    result[strlen(result)-1] = ' '
+    trim_ascii_whitespace(result)
+
+    return result
+
 #
 #def parse_names_and_type(state: ParserState*) -> AstStatement:
 #    assert state.token.kind == TokenKind.Name
@@ -353,20 +343,30 @@ def parse_signature(state: ParserState*, start: Token*, end: Token*, out: AstSta
 #    return parse_expression_with_calls(state)
 #
 #
-#def parse_import(state: ParserState*) -> AstStatement:
-#    assert state.token.is_keyword("import")
-#    state.token++
-#    stmt = AstStatement{kind = AstStatementKind.Def}
-#
-#    if state.token.kind != TokenKind.String:
-#        # TODO: test this error
-#        expected_got_error(state, "a string to specify the file name")
-#        return AstStatement{}
-#    stmt.path = parse_string(state)
-#    if stmt.path == NULL:
-#        stmt.kind = AstStatementKind.Error
-#    return stmt
-#
+def parse_import(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
+    assert start < end
+    assert start.is_keyword("import")
+    start++
+
+    if start == end:
+        # TODO: test this error
+        # TODO: this error message good?
+        error_at_position(state, start[-1].slice.end(), "missing path of file to be imported")
+        return AstStatement{}
+    if end != &start[1] or start.kind != TokenKind.String:
+        # TODO: test this error
+        # TODO: this error message good?
+        error(state, start, end, "path of file to be imported must be specified as a string")
+        return AstStatement{}
+
+    path = parse_string(state, start)
+
+    if path[0] != '.' and not starts_with(path, "stdlib/"):
+        error1(state, start, "import path must start with 'stdlib/' (standard-library import) or a dot (relative import)")
+        return AstStatement{}
+
+    return AstStatement{kind = AstStatementKind.Import, path = path}
+
 def parse_pass(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
     assert start < end
     assert start.is_keyword("pass")
@@ -389,8 +389,8 @@ def parse_oneline_statement(state: ParserState*, start: Token*, end: Token*) -> 
 
     match start.kind:
         case TokenKind.Keyword:
-#            if state.token.is_keyword("import"):
-#                return parse_import(state, start, end)
+            if start.is_keyword("import"):
+                return parse_import(state, start, end)
             if start.is_keyword("pass"):
                 return parse_pass(state, start, end)
 #            if state.token.is_keyword("return"):
@@ -532,12 +532,8 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
             assert line_start.slice.len > state.indent_level
             slice = Slice[byte]{ptr = &line_start.slice.ptr[state.indent_level]}
             slice.set_end(line_start.slice.end())
-            if state.indent_level == 0:
-                # TODO: test this error (basically, first line of file is indented)
-                state.dc.add_error(slice, "this line shouldn't be indented")
-            else:
-                # TODO: test this error
-                state.dc.add_error(slice, "this line should be indented less")
+            # TODO: test this error
+            state.dc.add_error(slice, "this line should be indented less")
             # Pretend that didn't happen :)
             indent = state.indent_level
 
@@ -633,7 +629,6 @@ def parse_file(state: ParserState*, start: Token*, end: Token*) -> Ast:
 
     if start < end and start.kind == TokenKind.Indent:
         # TODO: test this error
-        # TODO: is this better here or in parse_multiple_statements()?
         error1(state, start, "the first line of the file cannot be indented")
         start++
     ast.body = parse_multiple_statements(state, start, end)
