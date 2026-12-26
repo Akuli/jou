@@ -409,11 +409,25 @@ def operator(state: TokenizerState*, next_token: Token*) -> None:
     state.ptr = next_token.slice.end()
 
 def indent(state: TokenizerState*, next_token: Token*) -> None:
-    assert *state.ptr == ' '
-    *next_token = Token{kind = TokenKind.Indent, slice = Slice[byte]{ptr = state.ptr}}
-    while *state.ptr == ' ':
-        state.ptr++
-    next_token.slice.set_end(state.ptr)
+    n = 0
+    while state.ptr[n] == ' ':
+        n++
+    assert n > 0
+
+    # If there's indent of e.g. 11 spaces, consume it as 8 spaces + 3 spaces.
+    #
+    # This way we can later replace the 3-space part with an error. We not only
+    # show an error, but place an error token where the 3-space part was. This
+    # way we don't spam the user with more errors on the rest of the badly
+    # indented line.
+    #
+    # We can't immediately make an error where the 3-space indent is, because
+    # if all this happens inside parentheses, all indents are ignored anyway.
+    if n > 4:
+        n &= ~3
+
+    *next_token = Token{kind = TokenKind.Indent, slice = Slice[byte]{ptr = state.ptr, len = n}}
+    state.ptr = &state.ptr[n]
 
 
 def name_or_keyword(state: TokenizerState*, next_token: Token*) -> None:
@@ -554,7 +568,6 @@ def ignore_whitespace_inside_parentheses(tokens: Slice[Token]*) -> None:
     assert depth == 0
     tokens.len = new_len
 
-
 # Jou allows trailing commas absolutely everywhere :)
 # This function assumes that the parentheses match already!
 #
@@ -562,7 +575,7 @@ def ignore_whitespace_inside_parentheses(tokens: Slice[Token]*) -> None:
 #
 # TODO: delete this? It's currently not used, because turns out it didn't
 # simplify code elsewhere like I thought it would.
-#def ignore_trailing_commas(t: Token*) -> None:
+#def remove_trailing_commas(t: Token*) -> None:
 #    tokens_start = t
 #    out = t
 #
@@ -571,6 +584,17 @@ def ignore_whitespace_inside_parentheses(tokens: Slice[Token]*) -> None:
 #            *out++ = *t
 #
 #    *out = *t
+
+def add_errors_for_indents_that_are_not_multiple_of_4_spaces(tokens: Slice[Token], dc: DiagnosticsCollector*) -> None:
+    # By the time we get here, any bad indent bigger than 4 spaces has been
+    # split into two parts. For example: 11 spaces = 8 spaces + 3 spaces. The
+    # smaller end part becomes an error here.
+    for t = tokens.ptr; t < tokens.end(); t++:
+        if t.kind == TokenKind.Indent and t.slice.len < 4:
+            dc.add_error(t.slice, "indentation must be a multiple of 4 spaces")
+            # It's important to leave an error token in, so that we don't spam
+            # the user with more errors on the same line.
+            t.kind = TokenKind.Error  # prevents getting more errors on the same line
 
 
 # TODO: refuse to tokenize if more than 1GB of code, prevents various integer overflow bugs
@@ -590,13 +614,11 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
         # Should be no zero bytes inside
         assert strlen(state.ptr) == code.len
 
-        # For many things, it's good to imagine that the file starts with a newline.
-        just_had_newline = True
-
         while *state.ptr != '\0':
             next_token = Token{}
-
             prev_ptr = state.ptr
+            skip_spaces_after = (*state.ptr != '\n' and *state.ptr != ' ')
+
             match *state.ptr:
                 case '#':
                     comment(&state)
@@ -605,30 +627,28 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
                 case '@':
                     decorator(&state, &next_token)
                 case ' ':
-                    if just_had_newline:
-                        indent(&state, &next_token)
-                        # TODO: test all these. For example, for '\0' you can do:
-                        #
-                        #       "def foo() -> None:\n    "
-                        #
-                        #       Before I added '\0' here, that produced no errors!
-                        if *state.ptr == '\n' or *state.ptr == '#' or *state.ptr == '\0':
-                            # not really an indent
-                            continue
-                    else:
-                        state.ptr++
-                        continue
+                    # For now, all spaces turn into indent tokens. These are
+                    # post-processed heavily.
+                    indent(&state, &next_token)
                 case '"' | '\'':
                     string_or_byte(&state, &next_token)
                 case '\r' | '\t':
                     # These are handled elsewhere
                     state.ptr++
                     continue
+
                 case '\n':
-                    if just_had_newline:
-                        state.ptr++
-                        continue
+                    # Delete indents just before a newline
+                    while tokens.len > 0 and tokens.end()[-1].kind == TokenKind.Indent:
+                        tokens.pop()
+
                     newline(&state, &next_token)
+                    assert state.ptr > prev_ptr
+
+                    # Don't add duplicate newlines
+                    if tokens.len == 0 or tokens.end()[-1].kind == TokenKind.Newline:
+                        continue
+
                 case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9':
                     number(&state, &next_token)
                 case (
@@ -647,10 +667,13 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
             # eat all your RAM. Yum yum indeed.
             assert state.ptr > prev_ptr
 
-            tokens.append(allocator, next_token)
-            just_had_newline = (next_token.kind == TokenKind.Newline)
+            if skip_spaces_after:
+                while *state.ptr == ' ':
+                    state.ptr++
 
-    if tokens.len > 0 and tokens.end()[-1].kind == TokenKind.Newline:
+            tokens.append(allocator, next_token)
+
+    if tokens.len > 0 and (tokens.end()[-1].kind == TokenKind.Newline or tokens.end()[-1].kind == TokenKind.Indent):
         tokens.len--
 
     # TODO: Don't create a new allocator just for this. We can use and reset an
@@ -661,7 +684,10 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
     temp_allocator.free_everything()
 
     ignore_whitespace_inside_parentheses(&tokens)
-    #ignore_trailing_commas(tokens.ptr)
+    #remove_trailing_commas(tokens.ptr)
+#    remove_indents_with_no_code_after_them(&tokens)
+#    remove_unnecessary_newlines(&tokens)
+    add_errors_for_indents_that_are_not_multiple_of_4_spaces(tokens, dc)
 
     return tokens
 
@@ -669,11 +695,14 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
 # quick and dirty test
 def main() -> int:
     allocator = Allocator{}
-    code = "def bla() -> None:\n    "
-    dc = DiagnosticsCollector{allocator = &allocator, file_content_start = code}
+    code = "\ndef bla() -> None:\n #\n      x \n "
+    diags = Slice[Diagnostic]{}
+    dc = DiagnosticsCollector{allocator = &allocator, file_content_start = code, out = &diags}
 
     tokens = tokenize(Slice[byte]{ptr = code, len = strlen(code)}, &dc, &allocator)
 
+    for d = diags.ptr; d < diags.end(); d++:
+        d.print()
     for t = tokens.ptr; t < tokens.end(); t++:
         t.print()
     return 0
