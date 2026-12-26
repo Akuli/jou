@@ -66,90 +66,33 @@ def error_at_position(state: ParserState*, pos: byte*, text: byte*) -> None:
     state.dc.add_error(slice, text)
 
 
-def find_closing_paren(t: Token*) -> Token*:
-    assert t.is_operator("(") or t.is_operator("[") or t.is_operator("{")
+def open_paren_to_close_paren(t: Token*) -> Token*:
+    assert t.is_open_paren()
     depth = 1
-    t++
 
     # The tokenizer ensures that parentheses match. No need for bounds checking here.
     while True:
-        depth += (t.is_operator("(") or t.is_operator("[") or t.is_operator("{")) as int
-        depth -= (t.is_operator(")") or t.is_operator("]") or t.is_operator("}")) as int
-        if depth == 0:
-            return t
         t++
+        if t.is_open_paren():
+            depth++
+        if t.is_close_paren():
+            depth--
+            if depth == 0:
+                return t
 
+def close_paren_to_open_paren(t: Token*) -> Token*:
+    assert t.is_close_paren()
+    depth = 1
 
-## To avoid going beyond the tokens, it's important that all skip_...()
-## functions check for EndOfFile.
-#def skip_to_end_of_line(t: Token**) -> None:
-#    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline:
-#        ++*t
-#
-#def skip_to_next_line(t: Token**) -> None:
-#    skip_to_end_of_line(t)
-#    if (*t).kind == TokenKind.Newline:
-#        ++*t
-#
-#def skip_to_op(t: Token**, op: byte*) -> None:
-#    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline and not (*t).is_operator(op):
-#        ++*t
-#
-## TODO(Jou): some better way to handle this?
-#def skip_to_op2(t: Token**, op1: byte*, op2: byte*) -> None:
-#    while (*t).kind != TokenKind.EndOfFile and (*t).kind != TokenKind.Newline and not (*t).is_operator(op1) and not (*t).is_operator(op2):
-#        ++*t
-#
-#
-#def skip_to_end_of_line_with_error(state: ParserState*, text: byte*) -> None:
-#    save = state.token
-#    skip_to_end_of_line(&state.token)
-#    error(state, save, state.token, text)
-#
-## Return values:
-#
-#   True: operator was found (perhaps after skipping some tokens and adding error to them)
-#   False: no such operator on this line of code, nothing was done
-#def skip_to_op_with_error(state: ParserState*, op: byte*, text: byte*) -> bool:
-#    t = state.token
-#    skip_to_op(&t, op)
-#    if not t.is_operator(op):
-#        return False
-#    error(state, state.token, t, text)
-#    state.token = t
-#    return True
-#
-#
-#def expected_got_error(state: ParserState*, expected: byte*) -> None:
-#    got: byte[200]
-#    match state.token.kind:
-#        case TokenKind.Error:
-#            return  # an error has been added already when tokenizing
-#        case TokenKind.EndOfFile:
-#            got = "end of file"
-#        case TokenKind.Byte:
-#            got = "a byte literal"
-#        case TokenKind.Integer:
-#            got = "an integer"
-#        case TokenKind.Double:
-#            got = "a double constant"
-#        case TokenKind.String:
-#            got = "a string"
-#        case TokenKind.Name:
-#            snprintf(got, sizeof(got), "a variable name '%.*s'", state.token.slice.len as int, state.token.slice.ptr)
-#        case TokenKind.Keyword:
-#            snprintf(got, sizeof(got), "the '%.*s' keyword", state.token.slice.len as int, state.token.slice.ptr)
-#        case TokenKind.Decorator:
-#            got = "a decorator"
-#        case TokenKind.Newline:
-#            got = "end of line"
-#        case TokenKind.Indent:
-#            got = "indentation"
-#        case TokenKind.Operator:
-#            snprintf(got, sizeof(got), "'%.*s'", state.token.slice.len as int, state.token.slice.ptr)
-#
-#    snprintf(big_buffer, sizeof(big_buffer), "expected %s, got %s", expected, got)
-#    error1(state, big_buffer)
+    # The tokenizer ensures that parentheses match. No need for bounds checking here.
+    while True:
+        t--
+        if t.is_close_paren():
+            depth++
+        if t.is_open_paren():
+            depth--
+            if depth == 0:
+                return t
 
 
 def parse_type(state: ParserState*, start: Token*, end: Token*) -> AstType:
@@ -196,7 +139,7 @@ def parse_signature(state: ParserState*, start: Token*, end: Token*, out: AstSta
         # TODO: test this error
         error_at_position(state, open_paren[-1].slice.end(), "missing '(' after function name")
         return
-    close_paren = find_closing_paren(open_paren)
+    close_paren = open_paren_to_close_paren(open_paren)
     # TODO: parse the params!!!
 
     arrow = &close_paren[1]
@@ -274,38 +217,41 @@ def parse_string(state: ParserState*, t: Token*) -> byte*:
 #    return stmt
 #
 #
-#def parse_integer(state: ParserState*) -> AstExpression:
-#    assert state.token.kind == TokenKind.Integer
-#    assert state.token.slice.len > 0
-#
-#    # TODO: This is all sorts of wrong, adapt the actual logic from compiler
-#    digits: byte[30]
-#    snprintf(digits, sizeof(digits), "%.*s", state.token.slice.len as int, state.token.slice.ptr)
-#    digits2: byte[30]
-#    sprintf(digits2, "%d", atoi(digits))
-#    if strcmp(digits, digits2) != 0:
-#        error1(state, "not a valid integer")
-#        result = AstExpression{}
-#    else:
-#        result = AstExpression{kind = AstExpressionKind.Integer, integer = atoi(digits) as uint64}
-#
-#    state.token++
-#    return result
-#
+def parse_integer(state: ParserState*, t: Token*) -> AstExpression:
+    assert t.kind == TokenKind.Integer
+    assert t.slice.len > 0
+
+    # TODO: This is all sorts of wrong, adapt the actual logic from compiler
+    digits: byte[30]
+    snprintf(digits, sizeof(digits), "%.*s", t.slice.len as int, t.slice.ptr)
+    digits2: byte[30]
+    sprintf(digits2, "%d", atoi(digits))
+    if strcmp(digits, digits2) != 0:
+        error1(state, t, "not a valid integer")
+        result = AstExpression{}
+    else:
+        result = AstExpression{kind = AstExpressionKind.Integer, integer = atoi(digits) as uint64}
+    return result
+
 #def parse_variable(state: ParserState*) -> AstExpression:
 #    assert state.token.kind == TokenKind.Name
 #    return AstExpression{kind = AstExpressionKind.Variable, name = (state.token++).source_string(state.allocator)}
 #
-#def parse_elementary_expression(state: ParserState*) -> AstExpression:
-#    match state.token.kind:
-#        case TokenKind.Integer:
-#            return parse_integer(state)
+def parse_elementary_expression(state: ParserState*, start: Token*, end: Token*) -> AstExpression:
+    assert start < end
+
+    match start.kind:
+        case TokenKind.Integer:
+            if end == &start[1]:
+                return parse_integer(state, start)
 #        case TokenKind.Name:
-#            return parse_variable(state)
-#        case _:
-#            expected_got_error(state, "an expression")
-#            state.token++
-#            return AstExpression{}
+#            if end == &start[1]:
+#                return parse_variable(state)
+        case _:
+            pass
+
+    error(state, start, end, "not a valid expression")
+    return AstExpression{}
 #
 #
 #def parse_call(state: ParserState*, func: AstExpression) -> AstExpression:
@@ -331,18 +277,45 @@ def parse_string(state: ParserState*, t: Token*) -> byte*:
 #    state.token++
 #
 #    return result
-#
-#def parse_expression_with_calls(state: ParserState*) -> AstExpression:
-#    result = parse_elementary_expression(state)
-#    while state.token.is_operator("("):
-#        result = parse_call(state, result)
-#    return result
-#
-#
-#def parse_expression(state: ParserState*) -> AstExpression:
-#    return parse_expression_with_calls(state)
-#
-#
+
+def parse_expression_with_calls(state: ParserState*, start: Token*, end: Token*) -> AstExpression:
+    assert start < end
+
+    first_call_open_paren = end
+    while &first_call_open_paren[-1] > start and first_call_open_paren[-1].is_operator(")"):
+        open_paren = close_paren_to_open_paren(&first_call_open_paren[-1])
+
+        # If this fails, the parentheses that the tokenizer so nicely balanced
+        # for us have been torn apart so that they are no longer balanced.
+        assert open_paren >= start
+
+        if open_paren == start:
+            break
+        first_call_open_paren = open_paren
+
+    result = parse_elementary_expression(state, start, first_call_open_paren)
+
+    for open_paren = first_call_open_paren; open_paren < end; open_paren = &close_paren[1]:
+        close_paren = open_paren_to_close_paren(open_paren)
+        assert open_paren.is_operator("(")
+        assert close_paren.is_operator(")")
+        assert open_paren < close_paren
+
+        func: AstExpression* = state.allocator.alloc(sizeof(*func))
+        *func = result
+        result = AstExpression{kind = AstExpressionKind.Call, function = func}
+
+        if open_paren < close_paren:
+            # TODO: multiple args
+            result.args.append(state.allocator, parse_expression(state, &open_paren[1], close_paren))
+
+    return result
+
+
+def parse_expression(state: ParserState*, start: Token*, end: Token*) -> AstExpression:
+    return parse_expression_with_calls(state, start, end)
+
+
 def parse_import(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
     assert start < end
     assert start.is_keyword("import")
@@ -374,13 +347,14 @@ def parse_pass(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
         error(state, &start[1], end, "there shouldn't be anything 'pass'")
     return AstStatement{kind = AstStatementKind.Pass}
 
-#def parse_return(state: ParserState*) -> AstStatement:
-#    assert state.token.is_keyword("return")
-#    state.token++
-#
-#    ret: AstExpression* = state.allocator.alloc(sizeof(*ret))
-#    *ret = parse_expression(state)
-#    return AstStatement{kind = AstStatementKind.Return, return_value = ret}
+def parse_return(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
+    assert start.is_keyword("return")
+    start++
+    ret = AstStatement{kind = AstStatementKind.Return}
+    if start < end:
+        ret.return_value = state.allocator.alloc(sizeof(*ret.return_value))
+        *ret.return_value = parse_expression(state, start, end)
+    return ret
 
 def parse_oneline_statement(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
     assert start < end
@@ -393,8 +367,8 @@ def parse_oneline_statement(state: ParserState*, start: Token*, end: Token*) -> 
                 return parse_import(state, start, end)
             if start.is_keyword("pass"):
                 return parse_pass(state, start, end)
-#            if state.token.is_keyword("return"):
-#                return parse_return(state)
+            if start.is_keyword("return"):
+                return parse_return(state, start, end)
 #        case TokenKind.Name:
 #            if state.token[1].is_operator(",") or state.token[1].is_operator(":"):
 #                return parse_names_and_type(state)
@@ -653,7 +627,7 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
 
 
 def main() -> int:
-    code = "class Foo:\n    pass"
+    code = "return 1(2)3"
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}
