@@ -1,4 +1,5 @@
 import "stdlib/assert.jou"
+import "stdlib/io.jou"
 import "stdlib/intnative.jou"
 import "stdlib/ascii.jou"
 import "stdlib/str.jou"
@@ -673,7 +674,7 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
 
             tokens.append(allocator, next_token)
 
-    if tokens.len > 0 and (tokens.end()[-1].kind == TokenKind.Newline or tokens.end()[-1].kind == TokenKind.Indent):
+    while tokens.len > 0 and (tokens.end()[-1].kind == TokenKind.Newline or tokens.end()[-1].kind == TokenKind.Indent):
         tokens.len--
 
     # TODO: Don't create a new allocator just for this. We can use and reset an
@@ -684,9 +685,6 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
     temp_allocator.free_everything()
 
     ignore_whitespace_inside_parentheses(&tokens)
-    #remove_trailing_commas(tokens.ptr)
-#    remove_indents_with_no_code_after_them(&tokens)
-#    remove_unnecessary_newlines(&tokens)
     add_errors_for_indents_that_are_not_multiple_of_4_spaces(tokens, dc)
 
     return tokens
@@ -695,7 +693,7 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
 # quick and dirty test
 def main() -> int:
     allocator = Allocator{}
-    code = "\ndef bla() -> None:\n #\n      x \n "
+    code = "def main() -> int:\n    "
     diags = Slice[Diagnostic]{}
     dc = DiagnosticsCollector{allocator = &allocator, file_content_start = code, out = &diags}
 

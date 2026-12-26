@@ -379,7 +379,6 @@ def parse_pass(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
     return AstStatement{kind = AstStatementKind.Pass}
 
 def parse_return(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
-    fprintf(get_stderr(), "   ---~~~--> PARSE RET\n")
     assert start.is_keyword("return")
     start++
     ret = AstStatement{kind = AstStatementKind.Return}
@@ -521,11 +520,6 @@ def take_first_line(start: Token**, end: Token*) -> Token*[2]:
 
 # TODO: handle decorators
 def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -> Slice[AstStatement]:
-    fprintf(get_stderr(), "****** start at level %d\n", state.indent_level)
-    for t = start; t < end; t++:
-        fprintf(get_stderr(), "  ")
-        t.print()
-
     assert start <= end
 
     statement_start: Token* = NULL
@@ -535,18 +529,12 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
         line_start_and_end = take_first_line(&start, end)
         line_start = line_start_and_end[0]
         line_end = line_start_and_end[1]
-#        fprintf(get_stderr(), "****** got line at level %d\n", state.indent_level)
-#        for t = line_start; t < line_end; t++:
-#            fprintf(get_stderr(), "  ")
-#            t.print()
 
         indent = 0
         if line_start.kind == TokenKind.Indent:
             indent = line_start.slice.len as int
         assert indent % 4 == 0  # checked in tokenizer
         assert indent >= state.indent_level  # if indented less, we should have already handled it
-
-        fprintf(get_stderr(), "****** indent = %d\n", indent)
 
         if indent > state.indent_level and statement_start == NULL:
             # The first line is indented more than it should be.
@@ -563,10 +551,6 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
         if indent == state.indent_level:
             # New statement begins, previous statement (if any) ends
             if statement_start != NULL:
-                fprintf(get_stderr(), "****** got statement at level %d\n", state.indent_level)
-                for t = statement_start; t < &line_start[-1]; t++:
-                    fprintf(get_stderr(), "  ")
-                    t.print()
                 result.append(state.allocator, parse_statement(state, statement_start, &line_start[-1]))
             statement_start = line_start
             if statement_start.kind == TokenKind.Indent:
@@ -574,16 +558,8 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
 
     assert start == end
     if statement_start != NULL:
-        fprintf(get_stderr(), "****** got LAST statement at level %d\n", state.indent_level)
-        for t = statement_start; t < end; t++:
-            fprintf(get_stderr(), "  ")
-            t.print()
         result.append(state.allocator, parse_statement(state, statement_start, end))
 
-    fprintf(get_stderr(), "parse_multiple_statements @ %d -->\n-------------\n", state.indent_level)
-    for r = result.ptr; r < result.end(); r++:
-        r.print(1)
-    fprintf(get_stderr(), "-------------\n")
     return result
 
 
@@ -689,7 +665,7 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
 
 
 def main() -> int:
-    code = "import \"stdlib/io.jou\"\ndef main() -> int:\n    puts(\"Hello World\")\n    return 0"
+    code = "def main() -> int:\n    "
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}
