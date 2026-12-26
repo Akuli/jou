@@ -486,6 +486,83 @@ def parse_statement(state: ParserState*, start: Token*, end: Token*) -> AstState
     return result
 
 
+def take_first_line(start: Token**, end: Token*) -> Token*[2]:
+    # It should be some stuff between newlines
+    assert *start < end
+    assert (*start).kind != TokenKind.Newline
+    assert end[-1].kind != TokenKind.Newline
+
+    line_start = *start
+    while *start < end and (*start).kind != TokenKind.Newline:
+        ++*start
+    line_end = *start
+    if *start < end:
+        assert (*start).kind == TokenKind.Newline
+        ++*start
+
+    assert line_start < line_end
+    assert line_start.kind != TokenKind.Newline
+    assert line_end[-1].kind != TokenKind.Newline
+    return [line_start, line_end]
+
+def guess_indent(t: Token*) -> int:
+    if t.kind != TokenKind.Indent:
+        return 0
+    # Round it to closest multiple of 4 spaces
+    # TODO: verify in tokenizer that indents are 4 spaces, not here!
+    num_4spaces = (line_start.slice.len + 2) // 4
+    return (4*num_4space) as int
+
+# TODO: handle decorators
+def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -> Slice[AstStatement]:
+    fprintf(get_stderr(), "****** start at level %d\n", state.indent_level)
+    for t = start; t < end; t++:
+        t.print()
+
+    assert start <= end
+
+    statement_start: Token* = NULL
+    result = Slice[AstStatement]{}
+
+    while start < end:
+        line_start_and_end = take_first_line(start, &end)
+        line_start = line_start_and_end[0]
+        line_end = line_start_and_end[1]
+
+        indent = guess_indent(line_start)
+        # If a line is indented less, we should have already handled it.
+        assert indent >= state.indent_level
+
+        if indent > state.indent_level and statement_start == NULL:
+            # The first line is indented more than it should be.
+            # Put error only at the excessive part of the indentation.
+            assert line_start.kind == TokenKind.Indent
+            assert line_start.slice.len > state.indent_level
+            slice = Slice[byte]{ptr = &line_start.slice.ptr[state.indent_level]}
+            slice.set_end(line_start.slice.end())
+            if state.indent_level == 0:
+                # TODO: test this error (basically, first line of file is indented)
+                state.dc.add_error(slice, "this line shouldn't be indented")
+            else:
+                # TODO: test this error
+                state.dc.add_error(slice, "this line should be indented less")
+            # Pretend that didn't happen :)
+            indent = state.indent_level
+
+        if indent == state.indent_level:
+            # New statement begins, previous statement (if any) ends
+            if statement_start != NULL:
+                result.append(state.allocator, parse_statement(state, statement_start, &line_start[-1]))
+            statement_start = line_start
+            if statement_start.kind == TokenKind.Indent:
+                statement_start++
+
+    assert start == end
+    if statement_start != NULL:
+        result.append(state.allocator, parse_statement(state, statement_start, end))
+    return result
+
+
 # Checks whether there's ":" and newline, emits at most one error.
 # Unlike many other things here, allows empty slice (start == end)
 def check_start_of_indented_block(state: ParserState*, start: Token*, end: Token*) -> bool:
@@ -521,18 +598,14 @@ def parse_indented_block(state: ParserState*, start: Token*, end: Token*) -> Sli
         assert start.kind == TokenKind.Newline
         start++
 
-    if start == end:
-        assert not it_looked_ok  # error was already added
-        return Slice[AstStatement]{}
-
     # We may get here even if an error was added. That's good: even if the ":"
     # is missing, we check everything else.
-
     state.indent_level += 4
-
-    result = Slice[AstStatement]{}  # TODO: split the tokens up into statements, reuse code
-
+    result = parse_multiple_statements(state, start, end)
     state.indent_level -= 4
+
+    if result.len == 0:
+        assert not it_looked_ok  # error was already added
     return result
 
 
@@ -567,22 +640,11 @@ def parse_file(state: ParserState*, start: Token*, end: Token*) -> Ast:
     ast = Ast{}
 
     if start < end and start.kind == TokenKind.Indent:
+        # TODO: test this error
+        # TODO: is this better here or in parse_multiple_statements()?
         error1(state, start, "the first line of the file cannot be indented")
         start++
-
-    if start < end:
-        assert start.kind != TokenKind.Newline
-        assert end[-1].kind != TokenKind.Newline
-
-        # Separate it into statements according to where newlines are.
-        # Newlines with indentation after them don't count.
-        just_after_last_newline = start
-        for p = start; p < end; p++:
-            if p.kind == TokenKind.Newline and not (&p[1] < end and p[1].kind == TokenKind.Indent):
-                ast.body.append(state.allocator, parse_statement(state, just_after_last_newline, p))
-                just_after_last_newline = &p[1]
-        ast.body.append(state.allocator, parse_statement(state, just_after_last_newline, end))
-
+    ast.body = parse_multiple_statements(state, start, end)
     return ast
 
 
@@ -604,7 +666,7 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
 
 
 def main() -> int:
-    code = "class Foo  # lol"
+    code = "class Foo:\n    pass"
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}
