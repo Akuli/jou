@@ -98,7 +98,7 @@ if ! timeout 5 ../ssh.sh echo hello; then
     done
 
     # Checking this twice. For whatever reason, sometimes first attempt fails
-    # even though setup has been is done. Maybe NetBSD shows "login:" before
+    # even though setup has been done. Maybe NetBSD shows "login:" before
     # sshd is ready to receive a connection?
     echo "Checking again if ssh works..."
     if ! timeout 5 ../ssh.sh echo hello \
