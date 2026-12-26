@@ -38,6 +38,8 @@ def error(state: ParserState*, start: Token*, end: Token*, text: byte*) -> None:
 def error1(state: ParserState*, token: Token*, text: byte*) -> None:
     error(state, token, &token[1], text)
 
+# TODO: Only allow the first error at each position?
+#       For example, "def" on a line by itself should say "missing function name", not "missing ':'"
 def error_at_position(state: ParserState*, pos: byte*, text: byte*) -> None:
     assert pos >= state.the_entire_source_code.ptr
     assert pos <= state.the_entire_source_code.end()
@@ -63,6 +65,20 @@ def error_at_position(state: ParserState*, pos: byte*, text: byte*) -> None:
     assert slice.len > 0
 
     state.dc.add_error(slice, text)
+
+
+def find_closing_paren(t: Token*) -> Token*:
+    assert t.is_operator("(") or t.is_operator("[") or t.is_operator("{")
+    depth = 1
+    t++
+
+    # The tokenizer ensures that parentheses match. No need for bounds checking here.
+    while True:
+        depth += (t.is_operator("(") or t.is_operator("[") or t.is_operator("{")) as int
+        depth -= (t.is_operator(")") or t.is_operator("]") or t.is_operator("}")) as int
+        if depth == 0:
+            return t
+        t++
 
 
 ## To avoid going beyond the tokens, it's important that all skip_...()
@@ -135,47 +151,71 @@ def error_at_position(state: ParserState*, pos: byte*, text: byte*) -> None:
 #
 #    snprintf(big_buffer, sizeof(big_buffer), "expected %s, got %s", expected, got)
 #    error1(state, big_buffer)
-#
-#
-## name(arg1: type1, arg2: type2) -> returntype
-#
-## Returns False if the signature is so broken that it's probably best to not
-## complain about whatever comes after it.
-#def parse_signature(state: ParserState*, out: AstStatement*) -> bool:
-#    # Anything with a signature always has a return type, set it to error for now
-#    out.return_type = state.allocator.alloc(sizeof(*out.return_type))
-#    *out.return_type = AstType{}
-#
-#    assert out.name == NULL  # be prepared to handle this elsewhere...
-#
-#    if state.token.kind != TokenKind.Name:
-#        # TODO: test this error
-#        expected_got_error(state, "a function name")
-#        return False
-#    out.name = (state.token++).source_string(state.allocator)
-#
-#    if not state.token.is_operator("("):
-#        error1(state, "missing '(' after function name")
-#        return False
-#
-#    # Let's try to parse the parameters
-#    state.token++
-#    while not state.token.is_operator(")"):
-#        # TODO: parse parameter properly
-#        skip_to_op2(&state.token, ",", ")")
-#
-#        if not state.token.is_operator(","):
-#            break
-#        state.token++
-#
-#    if not state.token.is_operator(")"):
-#        # TODO: test this error
-#        expected_got_error(state, "a ')' to end the function parameters")
-#        return False
-#    state.token++
-#
+
+
+def parse_type(state: ParserState*, start: Token*, end: Token*) -> AstType:
+    assert start < end
+    # TODO
+    return AstType{}
+
+# name(arg1: type1, arg2: type2) -> returntype
+def parse_signature(state: ParserState*, start: Token*, end: Token*, out: AstStatement*) -> None:
+    assert start <= end
+    assert start > state.all_tokens.ptr  # start[-1] is a thing
+
+    # Anything with a signature always has a return type, set it to error for now
+    out.return_type = state.allocator.alloc(sizeof(*out.return_type))
+    *out.return_type = AstType{}
+
+    assert out.name == NULL  # be prepared to handle this elsewhere...
+
+    name_end = start
+    while (
+        name_end < end
+        and name_end.kind != TokenKind.Newline
+        and not name_end.is_operator("(")
+        and not name_end.is_operator("->")  # TODO: test cases where this is useful (missing parameters)
+        and not name_end.is_operator(":")  # TODO: test cases where this is useful (missing parameters and return type)
+    ):
+        name_end++
+
+    if name_end == start:
+        # TODO: function vs method
+        # TODO: test this error
+        error_at_position(state, start[-1].slice.end(), "missing function name")
+        return
+    if name_end != &start[1] or start.kind != TokenKind.Name:
+        # TODO: function vs method
+        # TODO: test this error
+        error(state, start, name_end, "invalid function name")
+        return
+    out.name = start.source_string(state.allocator)
+
+    open_paren = name_end
+    if open_paren == end or not open_paren.is_operator("("):
+        # TODO: function vs method
+        # TODO: test this error
+        error_at_position(state, open_paren[-1].slice.end(), "missing '(' after function name")
+        return
+    close_paren = find_closing_paren(open_paren)
+    # TODO: parse the params!!!
+
+    arrow = &close_paren[1]
+    if arrow == end or not arrow.is_operator("->"):
+        # TODO: function vs method
+        # TODO: test this error
+        error_at_position(state, close_paren.slice.end(), "after ')', there should be '->' and a return type, or '-> None' if the function doesn't return anything")
+        return
+
+    if &arrow[1] == end:
+        # TODO: test this error
+        error_at_position(state, arrow.slice.end(), "missing return type after '->'")
+        return
+    *out.return_type = parse_type(state, &arrow[1], end)
+
+
 #    if not state.token.is_operator("->"):
-#        error1(state, "after ')', there should be '->' and a return type, or '-> None' if the function doesn't return anything")
+#        error1(state, "")
 #        return False
 #    state.token++
 #
@@ -378,28 +418,33 @@ def parse_class(state: ParserState*, start: Token*, end: Token*) -> AstStatement
         name_end++
 
     if name_start == name_end:
-        error1(state, start, "missing class name")
+        # TODO: test this error
+        error_at_position(state, start.slice.end(), "missing class name")
         return AstStatement{}
     if name_end != &name_start[1] or name_start.kind != TokenKind.Name:
+        # TODO: test this error
         error(state, name_start, name_end, "invalid class name")
         return AstStatement{}
-
     stmt.name = name_start.source_string(state.allocator)
+
     stmt.body = parse_indented_block(state, name_end, end)
     return stmt
 
-#def parse_def(state: ParserState*) -> AstStatement:
-#    assert state.token.is_keyword("def")
-#    state.token++
-#    stmt = AstStatement{kind = AstStatementKind.Def}
-#
-#    if parse_signature(state, &stmt):
-#        parse_colon_before_indented_body(state)
-#    else:
-#        skip_to_next_line(&state.token)
-#    stmt.body = parse_indented_body(state)
-#    return stmt
-#
+def parse_def(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
+    assert start < end
+    assert start.is_keyword("def")
+    stmt = AstStatement{kind = AstStatementKind.Def}
+
+    end_of_signature = &start[1]
+    while end_of_signature < end and end_of_signature.kind != TokenKind.Newline:
+        end_of_signature++
+    if end_of_signature[-1].is_operator(":"):
+        end_of_signature--
+
+    parse_signature(state, &start[1], end_of_signature, &stmt)
+    parse_indented_block(state, end_of_signature, end)
+    return stmt
+
 def parse_statement(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
     assert start < end
 
@@ -412,8 +457,8 @@ def parse_statement(state: ParserState*, start: Token*, end: Token*) -> AstState
         case TokenKind.Keyword:
             if start.is_keyword("class"):
                 return parse_class(state, start, end)
-#            if start.is_keyword("def"):
-#                return parse_def(state, start, end)
+            if start.is_keyword("def"):
+                return parse_def(state, start, end)
             pass
         case _:
             pass
@@ -467,7 +512,6 @@ def check_start_of_indented_block(state: ParserState*, start: Token*, end: Token
 
     return True
 
-
 def parse_indented_block(state: ParserState*, start: Token*, end: Token*) -> Slice[AstStatement]:
     it_looked_ok = check_start_of_indented_block(state, start, end)
 
@@ -492,7 +536,7 @@ def parse_indented_block(state: ParserState*, start: Token*, end: Token*) -> Sli
     return result
 
 
-#def parse_indented_body(state: ParserState*) -> Slice[AstStatement]:
+#def (state: ParserState*) -> Slice[AstStatement]:
 #    old_indent_level = state.indent_level
 #    state.indent_level += 4
 #
