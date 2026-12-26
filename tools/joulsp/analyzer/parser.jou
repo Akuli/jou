@@ -97,7 +97,37 @@ def close_paren_to_open_paren(t: Token*) -> Token*:
 
 def parse_type(state: ParserState*, start: Token*, end: Token*) -> AstType:
     assert start < end
-    # TODO
+
+    if end == &start[1]:
+        match start.kind:
+            case TokenKind.Keyword:
+                if (
+                    start.is_keyword("None")           # only valid as a return type
+                    or start.is_keyword("void")        # only valid as a pointer (void*)
+                    or start.is_keyword("noreturn")    # only valid as a return type
+                    or start.is_keyword("int")
+                    or start.is_keyword("int8")
+                    or start.is_keyword("int16")
+                    or start.is_keyword("int32")
+                    or start.is_keyword("int64")
+                    or start.is_keyword("uint8")
+                    or start.is_keyword("uint16")
+                    or start.is_keyword("uint32")
+                    or start.is_keyword("uint64")
+                    or start.is_keyword("byte")
+                    or start.is_keyword("float")
+                    or start.is_keyword("double")
+                    or start.is_keyword("bool")
+                ):
+                    return AstType{kind = AstTypeKind.BuiltIn, name = start.source_string(state.allocator)}
+            case TokenKind.Name:
+                return AstType{kind = AstTypeKind.Named, name = start.source_string(state.allocator)}
+            case _:
+                pass
+
+    # TODO: this error good?
+    # TODO: test this error
+    error(state, start, end, "not a valid type")
     return AstType{}
 
 # name(arg1: type1, arg2: type2) -> returntype
@@ -233,22 +263,23 @@ def parse_integer(state: ParserState*, t: Token*) -> AstExpression:
         result = AstExpression{kind = AstExpressionKind.Integer, integer = atoi(digits) as uint64}
     return result
 
-#def parse_variable(state: ParserState*) -> AstExpression:
-#    assert state.token.kind == TokenKind.Name
-#    return AstExpression{kind = AstExpressionKind.Variable, name = (state.token++).source_string(state.allocator)}
-#
+def parse_variable(state: ParserState*, t: Token*) -> AstExpression:
+    assert t.kind == TokenKind.Name
+    return AstExpression{kind = AstExpressionKind.Variable, name = t.source_string(state.allocator)}
+
 def parse_elementary_expression(state: ParserState*, start: Token*, end: Token*) -> AstExpression:
     assert start < end
 
-    match start.kind:
-        case TokenKind.Integer:
-            if end == &start[1]:
+    if end == &start[1]:
+        match start.kind:
+            case TokenKind.Integer:
                 return parse_integer(state, start)
-#        case TokenKind.Name:
-#            if end == &start[1]:
-#                return parse_variable(state)
-        case _:
-            pass
+            case TokenKind.Name:
+                return parse_variable(state, start)
+            case TokenKind.String:
+                return AstExpression{kind = AstExpressionKind.String, string = parse_string(state, start)}
+            case _:
+                pass
 
     error(state, start, end, "not a valid expression")
     return AstExpression{}
@@ -348,6 +379,7 @@ def parse_pass(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
     return AstStatement{kind = AstStatementKind.Pass}
 
 def parse_return(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
+    fprintf(get_stderr(), "   ---~~~--> PARSE RET\n")
     assert start.is_keyword("return")
     start++
     ret = AstStatement{kind = AstStatementKind.Return}
@@ -375,8 +407,18 @@ def parse_oneline_statement(state: ParserState*, start: Token*, end: Token*) -> 
         case _:
             pass
 
-    error(state, start, end, "not a valid statement")
-    return AstStatement{}
+    # TODO: look for stuff like "=" or "+="
+    # TODO: not all expressions are valid as statements
+    result = AstStatement{}
+    result.expression = state.allocator.alloc(sizeof(*result.expression))
+    *result.expression = parse_expression(state, start, end)
+
+    # TODO: hack
+    # TODO: add a test
+    if result.expression.kind == AstExpressionKind.Error and state.dc.out.len > 0 and strcmp(state.dc.out.end()[-1].text, "not a valid expression") == 0:
+        strcpy(state.dc.out.end()[-1].text, "not a valid statement")  # shorter than previous text :D
+
+    return result
 
 
 def parse_class(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
@@ -414,7 +456,7 @@ def parse_def(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
         end_of_signature--
 
     parse_signature(state, &start[1], end_of_signature, &stmt)
-    parse_indented_block(state, end_of_signature, end)
+    stmt.body = parse_indented_block(state, end_of_signature, end)
     return stmt
 
 def parse_statement(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
@@ -481,6 +523,7 @@ def take_first_line(start: Token**, end: Token*) -> Token*[2]:
 def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -> Slice[AstStatement]:
     fprintf(get_stderr(), "****** start at level %d\n", state.indent_level)
     for t = start; t < end; t++:
+        fprintf(get_stderr(), "  ")
         t.print()
 
     assert start <= end
@@ -492,12 +535,18 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
         line_start_and_end = take_first_line(&start, end)
         line_start = line_start_and_end[0]
         line_end = line_start_and_end[1]
+#        fprintf(get_stderr(), "****** got line at level %d\n", state.indent_level)
+#        for t = line_start; t < line_end; t++:
+#            fprintf(get_stderr(), "  ")
+#            t.print()
 
         indent = 0
         if line_start.kind == TokenKind.Indent:
             indent = line_start.slice.len as int
         assert indent % 4 == 0  # checked in tokenizer
         assert indent >= state.indent_level  # if indented less, we should have already handled it
+
+        fprintf(get_stderr(), "****** indent = %d\n", indent)
 
         if indent > state.indent_level and statement_start == NULL:
             # The first line is indented more than it should be.
@@ -514,6 +563,10 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
         if indent == state.indent_level:
             # New statement begins, previous statement (if any) ends
             if statement_start != NULL:
+                fprintf(get_stderr(), "****** got statement at level %d\n", state.indent_level)
+                for t = statement_start; t < &line_start[-1]; t++:
+                    fprintf(get_stderr(), "  ")
+                    t.print()
                 result.append(state.allocator, parse_statement(state, statement_start, &line_start[-1]))
             statement_start = line_start
             if statement_start.kind == TokenKind.Indent:
@@ -521,7 +574,16 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
 
     assert start == end
     if statement_start != NULL:
+        fprintf(get_stderr(), "****** got LAST statement at level %d\n", state.indent_level)
+        for t = statement_start; t < end; t++:
+            fprintf(get_stderr(), "  ")
+            t.print()
         result.append(state.allocator, parse_statement(state, statement_start, end))
+
+    fprintf(get_stderr(), "parse_multiple_statements @ %d -->\n-------------\n", state.indent_level)
+    for r = result.ptr; r < result.end(); r++:
+        r.print(1)
+    fprintf(get_stderr(), "-------------\n")
     return result
 
 
