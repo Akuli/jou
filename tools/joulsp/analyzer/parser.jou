@@ -305,7 +305,7 @@ def parse_expression_with_calls(state: ParserState*, start: Token*, end: Token*)
         *func = result
         result = AstExpression{kind = AstExpressionKind.Call, function = func}
 
-        if open_paren < close_paren:
+        if &open_paren[1] < close_paren:
             # TODO: multiple args
             result.args.append(state.allocator, parse_expression(state, &open_paren[1], close_paren))
 
@@ -627,7 +627,7 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
 
 
 def main() -> int:
-    code = "return 1(2)3"
+    code = "import \"stdlib/io.jou\"\ndef main() -> int:\n    puts(\"Hello World\")\n    return 0"
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}
