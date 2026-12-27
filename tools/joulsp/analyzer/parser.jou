@@ -1,11 +1,11 @@
 import "stdlib/assert.jou"
 import "stdlib/ascii.jou"
 import "stdlib/intnative.jou"
-import "stdlib/io.jou"
 import "stdlib/str.jou"
 import "stdlib/utf8.jou"
 
 import "../allocator.jou"
+import "../big_buffer.jou"
 import "./token.jou"
 import "./ast.jou"
 import "./diagnostics.jou"
@@ -34,7 +34,7 @@ def error(state: ParserState*, start: Token*, end: Token*, text: byte*) -> None:
     slice.set_end(end[-1].slice.end())
     state.dc.add_error(slice, text)
 
-def error1(state: ParserState*, token: Token*, text: byte*) -> None:
+def error_at_token(state: ParserState*, token: Token*, text: byte*) -> None:
     error(state, token, &token[1], text)
 
 # TODO: Only allow the first error at each position?
@@ -95,8 +95,21 @@ def close_paren_to_open_paren(t: Token*) -> Token*:
                 return t
 
 
+def dummy_error123_name(state: ParserState*, counter: int*) -> byte*:
+    s: byte[100]
+    sprintf(s, "<error%d>", ++*counter)
+    return state.allocator.strdup(s)
+
+
 def parse_type(state: ParserState*, start: Token*, end: Token*) -> AstType:
     assert start < end
+
+    if start < &end[-1] and end[-1].is_operator("*"):
+        # pointer type: T*
+        result = AstType{kind = AstTypeKind.Pointer}
+        result.value_type = state.allocator.alloc(sizeof(*result.value_type))
+        *result.value_type = parse_type(state, start, &end[-1])
+        return result
 
     if end == &start[1]:
         match start.kind:
@@ -130,7 +143,7 @@ def parse_type(state: ParserState*, start: Token*, end: Token*) -> AstType:
     error(state, start, end, "invalid type")
     return AstType{}
 
-def parse_parameter(state: ParserState*, start: Token*, end: Token*) -> AstNameType:
+def parse_name_type(state: ParserState*, start: Token*, end: Token*, what_is_it: byte*, error_counter: int*) -> AstNameType:
     assert start <= end
     assert start > state.all_tokens.ptr  # start[-1] is a thing
 
@@ -138,29 +151,34 @@ def parse_parameter(state: ParserState*, start: Token*, end: Token*) -> AstNameT
     while name_end < end and not name_end.is_operator(":"):
         name_end++
 
-    if name_end == start:
-        # TODO: test this error
-        # TODO: code reuse with function/method parameter?
-        error_at_position(state, start[-1].slice.end(), "missing parameter name")
-        return AstNameType{}
+    result = AstNameType{}
+
     if name_end != &start[1] or start.kind != TokenKind.Name:
-        # TODO: test this error
-        # TODO: code reuse with function/method parameter?
-        error(state, start, name_end, "invalid parameter name")
-        return AstNameType{}
-    result = AstNameType{name = start.source_string(state.allocator)}
+        if name_end == start:
+            # TODO: test this error
+            # TODO: code reuse with function/method parameter?
+            snprintf(big_buffer, sizeof(big_buffer), "missing %s name", what_is_it)
+            error_at_position(state, start[-1].slice.end(), big_buffer)
+        else:
+            snprintf(big_buffer, sizeof(big_buffer), "invalid %s name", what_is_it)
+            error(state, start, name_end, big_buffer)
+        result.name = dummy_error123_name(state, error_counter)
+        return result
+    result.name = start.source_string(state.allocator)
 
     colon = name_end
     if colon == end or not colon.is_operator(":"):
         # TODO: code reuse with function/method parameter?
         # TODO: test this error
-        error_at_position(state, colon[-1].slice.end(), "missing ':' after parameter name")
+        snprintf(big_buffer, sizeof(big_buffer), "missing ':' after %s name", what_is_it)
+        error_at_position(state, colon[-1].slice.end(), big_buffer)
         return result
 
     type_start = &colon[1]
     if type_start == end:
         # TODO: test this error
-        error_at_position(state, type_start[-1].slice.end(), "missing parameter type")
+        snprintf(big_buffer, sizeof(big_buffer), "missing %s type", what_is_it)
+        error_at_position(state, type_start[-1].slice.end(), big_buffer)
         return result
 
     result.type = parse_type(state, type_start, end)
@@ -210,7 +228,8 @@ def parse_signature(state: ParserState*, start: Token*, end: Token*, out: AstSta
     assert open_paren < close_paren
     # TODO: multiple params
     if open_paren <= close_paren:
-        out.params.append(state.allocator, parse_parameter(state, &open_paren[1], close_paren))
+        counter = 0
+        out.params.append(state.allocator, parse_name_type(state, &open_paren[1], close_paren, "parameter", &counter))
 
     arrow = &close_paren[1]
     if arrow == end or not arrow.is_operator("->"):
@@ -297,7 +316,7 @@ def parse_integer(state: ParserState*, t: Token*) -> AstExpression:
     digits2: byte[30]
     sprintf(digits2, "%d", atoi(digits))
     if strcmp(digits, digits2) != 0:
-        error1(state, t, "invalid integer")
+        error_at_token(state, t, "invalid integer")
         result = AstExpression{}
     else:
         result = AstExpression{kind = AstExpressionKind.Integer, integer = atoi(digits) as uint64}
@@ -414,7 +433,7 @@ def parse_import(state: ParserState*, start: Token*, end: Token*) -> AstStatemen
     path = parse_string(state, start)
 
     if path[0] != '.' and not starts_with(path, "stdlib/"):
-        error1(state, start, "import path must start with 'stdlib/' (standard-library import) or a dot (relative import)")
+        error_at_token(state, start, "import path must start with 'stdlib/' (standard-library import) or a dot (relative import)")
         return AstStatement{}
 
     return AstStatement{kind = AstStatementKind.Import, path = path}
@@ -677,10 +696,10 @@ def parse_indented_block(state: ParserState*, start: Token*, end: Token*) -> Sli
 #        else:
 #            if state.token.slice.len % 4 == 0:
 #                # TODO: test this error
-#                error1(state, "unexpected indentation")
+#                error_at_token(state, "unexpected indentation")
 #            else:
 #                # TODO: test this error
-#                error1(state, "indentation must be a multiple of 4 spaces")
+#                error_at_token(state, "indentation must be a multiple of 4 spaces")
 #            stmt = AstStatement{}
 #            skip_to_end_of_line(&state.token)
 #            if state.token.kind != TokenKind.EndOfFile:
@@ -696,7 +715,7 @@ def parse_file(state: ParserState*, start: Token*, end: Token*) -> Ast:
 
     if start < end and start.kind == TokenKind.Indent:
         # TODO: test this error
-        error1(state, start, "the first line of the file cannot be indented")
+        error_at_token(state, start, "the first line of the file cannot be indented")
         start++
     ast.body = parse_multiple_statements(state, start, end)
     return ast
