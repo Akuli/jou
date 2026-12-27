@@ -18,6 +18,10 @@ def main() -> int:
         puts("is valid")  # Output: is valid
 
     # Getting a number
+    printf("%d\n", json_to_int(json_get(json, "number"), -1))  # Output: 123
+    printf("%d\n", json_to_int(json_get(json, "doesnt_exist_lol"), -1))  # Output: -1
+
+    # Getting a number
     printf("%f\n", json_to_double(json_get(json, "number")))  # Output: 123.000000
 
     # Getting null
@@ -58,21 +62,24 @@ def main() -> int:
     return 0
 ```
 
-| Function                      | Return type               | Return value                                      |
-|-------------------------------|---------------------------|---------------------------------------------------|
-| `json_array_first(json)`      | `byte*` (JSON)            | pointer into `json` or NULL                       |
-| `json_array_next(json)`       | `byte*` (JSON)            | pointer into `json` or NULL                       |
-| `json_object_first(json)`     | `byte*` (JSON)            | pointer into key in `json` or NULL                |
-| `json_object_next(json)`      | `byte*` (JSON)            | pointer into key in `json` or NULL                |
-| `json_object_value(json)`     | `byte*` (JSON)            | pointer into value in `json` or NULL              |
-| `json_get(json, key)`         | `byte*` (JSON)            | pointer into value in `json` or NULL              |
-| `json_to_double(json)`        | `double`                  | value in `json` or NaN                            |
-| `json_to_string(json)`        | `byte*` (needs `free()`)  | new copy of string in `json` or NULL              |
-| `json_equals_string(json, s)` | `bool`                    | `True` if `json` points at `s` as a JSON string   |
-| `json_is_true(json)`          | `bool`                    | `True` if `json` points at a JSON `true`          |
-| `json_is_false(json)`         | `bool`                    | `True` if `json` points at a JSON `false`         |
-| `json_is_null(json)`          | `bool`                    | `True` if `json` points at a JSON `null`          |
-| `json_is_valid(json)`         | `bool`                    | `True` if `json` is valid JSON                    |
+| Function                          | Return type               | Return value                                      |
+|-----------------------------------|---------------------------|---------------------------------------------------|
+| `json_array_first(json)`          | `byte*` (JSON)            | pointer into `json` or NULL                       |
+| `json_array_next(json)`           | `byte*` (JSON)            | pointer into `json` or NULL                       |
+| `json_object_first(json)`         | `byte*` (JSON)            | pointer into key in `json` or NULL                |
+| `json_object_next(json)`          | `byte*` (JSON)            | pointer into key in `json` or NULL                |
+| `json_object_value(json)`         | `byte*` (JSON)            | pointer into value in `json` or NULL              |
+| `json_get(json, key)`             | `byte*` (JSON)            | pointer into value in `json` or NULL              |
+| `json_to_double(json)`            | `double`                  | value in `json` or NaN                            |
+| `json_to_int(json, fallback)`     | `int`                     | value in `json` or `fallback`                     |
+| `json_to_int64(json, fallback)`   | `int64`                   | value in `json` or `fallback`                     |
+| `json_to_uint64(json, fallback)`  | `uint64`                  | value in `json` or `fallback`                     |
+| `json_to_string(json)`            | `byte*` (needs `free()`)  | new copy of string in `json` or NULL              |
+| `json_equals_string(json, s)`     | `bool`                    | `True` if `json` points at `s` as a JSON string   |
+| `json_is_true(json)`              | `bool`                    | `True` if `json` points at a JSON `true`          |
+| `json_is_false(json)`             | `bool`                    | `True` if `json` points at a JSON `false`         |
+| `json_is_null(json)`              | `bool`                    | `True` if `json` points at a JSON `null`          |
+| `json_is_valid(json)`             | `bool`                    | `True` if `json` is valid JSON                    |
 
 
 ## Finding values in JSON
@@ -139,6 +146,15 @@ Once you have found the value you want, you can use these functions to parse it:
     If `json` doesn't start with a JSON number, this function returns NaN.
     To check for NaN, you can use the `isnan()` function in [stdlib/math.jou](../stdlib/math.jou).
     See also [the notes about numbers below](#notes-about-numbers).
+- `json_to_int(json: byte*, fallback: int) -> int` gets an `int` value from a JSON number.
+    The given `fallback` value is returned if
+    `json` doesn't start with a JSON number,
+    the JSON number represents a non-integer value, or
+    the JSON number is an integer but it doesn't fit in [Jou's `int` data type](types.md#integers).
+- `json_to_int64(json: byte*, fallback: int64) -> int64` is like `json_to_int()`,
+    but with `int64` (64-bit) instead of `int` (32-bit), so it works with bigger numbers.
+- `json_to_uint64(json: byte*, fallback: uint64) -> uint64` is like `json_to_int()` and `json_to_int64()`,
+    but with `uint64`. This function returns `fallback` also if the number in JSON is negative.
 - `json_to_string(json: byte*) -> byte*` parses a string from JSON
     and returns it as `\0`-terminated UTF-8 (that is, a typical Jou string).
     If `json` doesn't start with a valid string, this function returns `NULL`.
@@ -291,7 +307,7 @@ They are not in the JSON spec, but many tools and libraries support them to some
 Please [create an issue on GitHub](https://github.com/Akuli/jou/issues/new)
 if you need to disable this feature for some reason.
 
-If you set the locale with C's `setlocale()` function, that may confuse `json.jou`.
+If you set the locale with C's `setlocale()` function, that may confuse `json_to_double()`.
 For example, in the Finnish language,
 the preferred way to write a number like 12.34 is with a comma, as in 12,34.
 So, on my Finnish system, if I call C's `setlocale()` function like `setlocale(LC_ALL, "fi_FI.UTF-8")`,
@@ -301,8 +317,11 @@ and `atof()` does not understand the `.34` part of the number because it's expec
 Some libraries (e.g. Gtk) call `setlocale()` automatically,
 and that can also cause this problem.
 Please [create an issue on GitHub](https://github.com/Akuli/jou/issues/new) if you run into this.
+This does not affect `json_to_int()`, `json_to_int64()` or `json_to_uint64()`.
 There is a similar problem with [building JSON](json-building.md#notes-about-numbers)
 and [parsing TOML](toml.md#notes-about-numbers).
+
+Let me know if you want me to add more variants of `json_to_int()`.
 
 
 ## Notes about strings
