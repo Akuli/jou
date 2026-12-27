@@ -127,8 +127,45 @@ def parse_type(state: ParserState*, start: Token*, end: Token*) -> AstType:
 
     # TODO: this error good?
     # TODO: test this error
-    error(state, start, end, "not a valid type")
+    error(state, start, end, "invalid type")
     return AstType{}
+
+def parse_parameter(state: ParserState*, start: Token*, end: Token*) -> AstNameType:
+    assert start <= end
+    assert start > state.all_tokens.ptr  # start[-1] is a thing
+
+    name_end = start
+    while name_end < end and not name_end.is_operator(":"):
+        name_end++
+
+    if name_end == start:
+        # TODO: test this error
+        # TODO: code reuse with function/method parameter?
+        error_at_position(state, start[-1].slice.end(), "missing parameter name")
+        return AstNameType{}
+    if name_end != &start[1] or start.kind != TokenKind.Name:
+        # TODO: test this error
+        # TODO: code reuse with function/method parameter?
+        error(state, start, name_end, "invalid parameter name")
+        return AstNameType{}
+    result = AstNameType{name = start.source_string(state.allocator)}
+
+    colon = name_end
+    if colon == end or not colon.is_operator(":"):
+        # TODO: code reuse with function/method parameter?
+        # TODO: test this error
+        error_at_position(state, colon[-1].slice.end(), "missing ':' after parameter name")
+        return result
+
+    type_start = &colon[1]
+    if type_start == end:
+        # TODO: test this error
+        error_at_position(state, type_start[-1].slice.end(), "missing parameter type")
+        return result
+
+    result.type = parse_type(state, type_start, end)
+    return result
+
 
 # name(arg1: type1, arg2: type2) -> returntype
 def parse_signature(state: ParserState*, start: Token*, end: Token*, out: AstStatement*) -> None:
@@ -146,8 +183,8 @@ def parse_signature(state: ParserState*, start: Token*, end: Token*, out: AstSta
         name_end < end
         and name_end.kind != TokenKind.Newline
         and not name_end.is_operator("(")
-        and not name_end.is_operator("->")  # TODO: test cases where this is useful (missing parameters)
-        and not name_end.is_operator(":")  # TODO: test cases where this is useful (missing parameters and return type)
+        and not name_end.is_operator("->")  # TODO: test case where this is useful (missing parameters)
+        and not name_end.is_operator(":")  # TODO: test case where this is useful (missing parameters and return type)
     ):
         name_end++
 
@@ -170,7 +207,10 @@ def parse_signature(state: ParserState*, start: Token*, end: Token*, out: AstSta
         error_at_position(state, open_paren[-1].slice.end(), "missing '(' after function name")
         return
     close_paren = open_paren_to_close_paren(open_paren)
-    # TODO: parse the params!!!
+    assert open_paren < close_paren
+    # TODO: multiple params
+    if open_paren <= close_paren:
+        out.params.append(state.allocator, parse_parameter(state, &open_paren[1], close_paren))
 
     arrow = &close_paren[1]
     if arrow == end or not arrow.is_operator("->"):
@@ -257,7 +297,7 @@ def parse_integer(state: ParserState*, t: Token*) -> AstExpression:
     digits2: byte[30]
     sprintf(digits2, "%d", atoi(digits))
     if strcmp(digits, digits2) != 0:
-        error1(state, t, "not a valid integer")
+        error1(state, t, "invalid integer")
         result = AstExpression{}
     else:
         result = AstExpression{kind = AstExpressionKind.Integer, integer = atoi(digits) as uint64}
@@ -281,7 +321,7 @@ def parse_elementary_expression(state: ParserState*, start: Token*, end: Token*)
             case _:
                 pass
 
-    error(state, start, end, "not a valid expression")
+    error(state, start, end, "invalid expression")
     return AstExpression{}
 #
 #
@@ -347,6 +387,14 @@ def parse_expression(state: ParserState*, start: Token*, end: Token*) -> AstExpr
     return parse_expression_with_calls(state, start, end)
 
 
+def parse_declare(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
+    assert start < end
+    assert start.is_keyword("declare")
+
+    result = AstStatement{kind = AstStatementKind.Declare}
+    parse_signature(state, &start[1], end, &result)
+    return result
+
 def parse_import(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
     assert start < end
     assert start.is_keyword("import")
@@ -394,6 +442,8 @@ def parse_oneline_statement(state: ParserState*, start: Token*, end: Token*) -> 
 
     match start.kind:
         case TokenKind.Keyword:
+            if start.is_keyword("declare"):
+                return parse_declare(state, start, end)
             if start.is_keyword("import"):
                 return parse_import(state, start, end)
             if start.is_keyword("pass"):
@@ -408,14 +458,19 @@ def parse_oneline_statement(state: ParserState*, start: Token*, end: Token*) -> 
 
     # TODO: look for stuff like "=" or "+="
     # TODO: not all expressions are valid as statements
-    result = AstStatement{}
+    result = AstStatement{kind = AstStatementKind.ExpressionStatement}
     result.expression = state.allocator.alloc(sizeof(*result.expression))
     *result.expression = parse_expression(state, start, end)
 
     # TODO: hack
     # TODO: add a test
-    if result.expression.kind == AstExpressionKind.Error and state.dc.out.len > 0 and strcmp(state.dc.out.end()[-1].text, "not a valid expression") == 0:
-        strcpy(state.dc.out.end()[-1].text, "not a valid statement")  # shorter than previous text :D
+    if result.expression.kind == AstExpressionKind.Error:
+        # Apply error handling of bad statements to this thing
+        # TODO: add test
+        result.kind = AstStatementKind.Error
+
+        if state.dc.out.len > 0 and strcmp(state.dc.out.end()[-1].text, "invalid expression") == 0:
+            strcpy(state.dc.out.end()[-1].text, "invalid statement")  # shorter than previous text :D
 
     return result
 
@@ -664,8 +719,10 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
     return ast
 
 
+global code = embed_text_file("../../../stdlib/io.jou")
+
 def main() -> int:
-    code = "def main() -> int:\n    "
+    #code = "import \"stdlib/io.jou\"\n\ndef main() -> int:\n    # Output: Hello World\n    puts(\"Hello World\")\n    return 0\n"
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}
