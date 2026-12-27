@@ -18,11 +18,9 @@ def main() -> int:
         puts("is valid")  # Output: is valid
 
     # Getting a number
+    printf("%f\n", json_to_double(json_get(json, "number")))  # Output: 123.000000
     printf("%d\n", json_to_int(json_get(json, "number"), -1))  # Output: 123
     printf("%d\n", json_to_int(json_get(json, "doesnt_exist_lol"), -1))  # Output: -1
-
-    # Getting a number
-    printf("%f\n", json_to_double(json_get(json, "number")))  # Output: 123.000000
 
     # Getting null
     if json_is_null(json_get(json, "nothing")):
