@@ -4,6 +4,7 @@
 
 import "stdlib/assert.jou"
 import "stdlib/intnative.jou"
+import "stdlib/limits.jou"
 import "stdlib/mem.jou"
 
 
@@ -18,6 +19,12 @@ class List[T]:
     @public
     @inline
     def grow(self, n: intnative) -> None:
+        assert n >= 0
+
+        # If this fails, your list would consumes a huge amount of memory.
+        # This limit is about 1GB on 32-bit systems, and about ... on 64-bit systems.
+        assert n <= INTNATIVE_MAX // (2*sizeof(self.ptr[0]))
+
         if self.capacity >= n:
             # Already big enough
             return
@@ -27,7 +34,7 @@ class List[T]:
         if self.capacity == 0:
             self.capacity = 4
         while self.capacity < n:
-            self.capacity *= 2
+            self.capacity *= 2  # will not overflow because n is checked above
 
         self.ptr = realloc(self.ptr, self.capacity * sizeof(self.ptr[0]))
         assert self.ptr != NULL  # If this fails, we ran out of memory
