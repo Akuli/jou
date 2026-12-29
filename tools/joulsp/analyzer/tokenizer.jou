@@ -623,8 +623,8 @@ def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*
                 case '@':
                     decorator(&state, &next_token)
                 case ' ':
-                    # For now, all spaces turn into indent tokens. These are
-                    # post-processed heavily.
+                    # Most spaces are skipped before we even get here.
+                    # Indents inside parentheses are removed later.
                     indent(&state, &next_token)
                 case '"' | '\'':
                     string_or_byte(&state, &next_token)
