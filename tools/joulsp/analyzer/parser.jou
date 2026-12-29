@@ -633,10 +633,10 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
 
     while start < end:
         line = take_first_line(&start, end)
-        stmt = AstStatement{}  # TODO: location info from the line?
 
         if get_indent(line.ptr) > state.indent_level:
             error_at_extra_indent(state, line.ptr, "this line should be indented less")
+            result.append(state.allocator, AstStatement{})
 
             # Skip other deeply indented lines right after the first one, so
             # that we don't spam user with many errors if many lines are
@@ -673,7 +673,7 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
                     pass  # TODO
                 ndecos = 0
 
-        result.append(state.allocator, stmt)
+                result.append(state.allocator, stmt)
 
     if ndecos > 0:
         error_at_token(state, decos[ndecos-1].ptr, "there's nothing below this decorator for it to decorate")
@@ -785,7 +785,7 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
 global code = embed_text_file("../../../stdlib/io.jou")
 
 def main() -> int:
-    #code = "import \"stdlib/io.jou\"\n\ndef main() -> int:\n    # Output: Hello World\n    puts(\"Hello World\")\n    return 0\n"
+    #code = "import \"stdlib/intnative.jou\"\n@public\ndeclare putchar(a_byte: int) -> int"
 
     allocator = Allocator{}
     diagnostics = Slice[Diagnostic]{}
