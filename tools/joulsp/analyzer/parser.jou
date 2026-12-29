@@ -576,6 +576,10 @@ def parse_statement(state: ParserState*, start: Token*, end: Token*) -> AstState
         assert indent < end
         assert indent.kind == TokenKind.Indent
         assert indent.slice.len > state.indent_level
+        # TODO: why does the following example emit two errors? (indents: 6 spaces, 8 spaces)
+        #def main() -> int:
+        #      puts("Hello World")
+        #        return 0
         state.dc.add_error(
             Slice[byte]{ptr = &indent.slice.ptr[state.indent_level], len = indent.slice.len - state.indent_level},
             "this line shouldn't be indented more than the line before it",
@@ -584,86 +588,95 @@ def parse_statement(state: ParserState*, start: Token*, end: Token*) -> AstState
     return result
 
 
-def next_line(start: Token*, end: Token*) -> Token*:
-    while start < end and start.kind != TokenKind.Newline:
-        start++
-    if start < end:
-        start++
-    return start
-
 def get_indent(t: Token*) -> int:
     if t.kind == TokenKind.Indent:
         return t.slice.len as int
     return 0
 
-def too_much_indent_error(state: ParserState*, start: Token**, end: Token*) -> None:
+def take_first_line(start: Token**, end: Token*) -> Slice[Token]:
+    # It should be some stuff between newlines
     assert *start < end
-    assert get_indent(*start) > state.indent_level
-    error_at_extra_indent(state, *start, "this line should be indented less")
-    while *start < end and get_indent(*start) > state.indent_level:
-        *start = next_line(*start, end)
+    assert (*start).kind != TokenKind.Newline
+    assert end[-1].kind != TokenKind.Newline
 
-def parse_first_statement(state: ParserState*, start: Token**, end: Token*) -> AstStatement:
-    assert *start < end
-    assert end[-1].kind != TokenKind.Indent  # checking what comes after an indent cannot run out of bounds
+    line_start = *start
+    while *start < end and (*start).kind != TokenKind.Newline:
+        ++*start
+    line_end = *start
+    if *start < end:
+        assert (*start).kind == TokenKind.Newline
+        ++*start
 
-    # We should have already handled everything that's indented less
-    assert get_indent(*start) >= state.indent_level
-    if get_indent(*start) > state.indent_level:
-        too_much_indent_error(state, start, end)
-        return AstStatement{}
+    assert line_start < line_end
+    assert line_start.kind != TokenKind.Newline
+    assert line_end[-1].kind != TokenKind.Newline
 
-    # Skip decorator lines
-    deco_start = *start
-    while *start < end and ((*start).kind == TokenKind.Decorator or ((*start).kind == TokenKind.Indent and (*start)[1].kind == TokenKind.Decorator)):
-        *start = next_line(*start, end)
-        assert get_indent(*start) >= state.indent_level
-        if get_indent(*start) > state.indent_level:
-            too_much_indent_error(state, start, end)
-            return AstStatement{}
-    deco_end = *start
+    line = Slice[Token]{ptr = line_start}
+    line.set_end(line_end)
+    return line
 
-    if *start == end:
-        assert deco_start < deco_end
-        deco = &end[-1]
-        while deco.kind != TokenKind.Decorator:
-            deco--
-        error_at_token(state, deco, "there's nothing below this decorator for it to decorate")
-        return AstStatement{}
-
-    assert *start < end
-    assert get_indent(*start) == state.indent_level
-    *start = next_line(*start, end)
-    while *start < end and get_indent(*start) > state.indent_level:
-        *start = next_line(*start, end)
-
-    statement_start = deco_end
-    statement_end = *start
-    assert statement_start < statement_end
-    if statement_start.kind == TokenKind.Indent:
-        statement_start++
-    assert statement_start < statement_end
-    if statement_end[-1].kind == TokenKind.Newline:
-        statement_end--
-    assert statement_start < statement_end
-
-    result = parse_statement(state, statement_start, statement_end)
-    # TODO: apply the decorators
-    return result
-
-
-# TODO: handle decorators
 def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -> Slice[AstStatement]:
     assert start <= end
     if start < end:
         assert start.kind != TokenKind.Newline
-        assert get_indent(start) == state.indent_level
         assert end[-1].kind != TokenKind.Newline
         assert end[-1].kind != TokenKind.Indent
 
+    # Smaller indents than the current level are already handled
+    for t = start; t < end; t++:
+        if t.kind == TokenKind.Indent:
+            assert t.slice.len >= state.indent_level
+
+    decos: Slice[Token][10]
+    ndecos = 0
     result = Slice[AstStatement]{}
+
     while start < end:
-        result.append(state.allocator, parse_first_statement(state, &start, end))
+        line = take_first_line(&start, end)
+        stmt = AstStatement{}  # TODO: location info from the line?
+
+        if get_indent(line.ptr) > state.indent_level:
+            error_at_extra_indent(state, line.ptr, "this line should be indented less")
+
+            # Skip other deeply indented lines right after the first one, so
+            # that we don't spam user with many errors if many lines are
+            # indented too deep.
+            while start < end and get_indent(start) > state.indent_level:
+                take_first_line(&start, end)
+
+            # TODO: add a test that specifically tests whatever this does
+            ndecos = 0
+        else:
+            assert get_indent(line.ptr) == state.indent_level
+            if line.ptr.kind == TokenKind.Indent:
+                # TODO: switch to start and end? could move start without moving end
+                line.ptr++
+                line.len--
+
+            assert line.len > 0
+            if line.ptr.kind == TokenKind.Decorator:
+                # We got a decorator. Store it for later.
+                if ndecos < array_count(decos):
+                    decos[ndecos++] = line
+                else:
+                    error(state, line.ptr, line.end(), "too many decorators")
+            else:
+                # We got first line of a statement. Find out where the last line is.
+                stmt_start = line.ptr
+                while start < end and get_indent(start) > state.indent_level:
+                    line = take_first_line(&start, end)
+                stmt_end = line.end()
+                stmt = parse_statement(state, stmt_start, stmt_end)
+
+                # Apply decorators
+                for d = &decos[0]; d < &decos[ndecos]; d++:
+                    pass  # TODO
+                ndecos = 0
+
+        result.append(state.allocator, stmt)
+
+    if ndecos > 0:
+        error_at_token(state, decos[ndecos-1].ptr, "there's nothing below this decorator for it to decorate")
 
     return result
 
