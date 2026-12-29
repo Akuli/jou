@@ -28,6 +28,19 @@ def main() -> int:
     assert 1 + 2 == 3  # Error: you must import "stdlib/assert.jou" to use the assert keyword
 ```
 
+You can also use `assert` so that it's not inside any function or method.
+These are compile-time assertions: they do nothing when the program runs,
+but they cause a compiler error if the condition is `False`.
+For example, [stdlib/windows_api/kernel32.jou](../stdlib/windows_api/kernel32.jou)
+contains the following line, which means that
+it cannot be imported on operating systems other than Windows:
+
+```python
+assert WINDOWS
+```
+
+You don't need `import "stdlib/assert.jou"` for compile-time assertions.
+
 Unlike in many other programming languages, assertions are always enabled,
 and there's no flag that disables all asserts at once.
 Please [create an issue on GitHub](https://github.com/Akuli/jou/issues/new)

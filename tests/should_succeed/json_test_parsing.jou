@@ -1,4 +1,5 @@
 import "stdlib/assert.jou"
+import "stdlib/random.jou"
 import "stdlib/io.jou"
 import "stdlib/math.jou"
 import "stdlib/mem.jou"
@@ -186,6 +187,7 @@ def test_strings() -> None:
         ["\"non-ASCII like ö€£💸 is valid as is\"", "non-ASCII like ö€£💸 is valid as is"],
         ["\"can be escaped too: \\u00f6\\u20ac\\u00a3\\ud83d\\udcb8\"", "can be escaped too: ö€£💸"],
         ["\"\\u004a\\u00f6u\"", "Jöu"],
+        ["\"Smileys \\uD83D\\uDE00😀\"", "Smileys 😀😀"],
     ]
     for i = 0; i < array_count(fancy_valid_strings); i++:
         json = fancy_valid_strings[i][0]
@@ -301,7 +303,7 @@ def test_bools_and_null() -> None:
     assert not json_is_null("false")
 
 
-def test_numbers() -> None:
+def test_doubles() -> None:
     valid_numbers = [
         "3.14",             # Output: 3.14
         "2.5",              # Output: 2.5
@@ -388,6 +390,111 @@ def test_numbers() -> None:
     assert json_to_double("-Infinityyyy") == -INFINITY
 
 
+def test_json_to_int() -> None:
+    printf("--- json_to_int ---\n")  # Output: --- json_to_int ---
+
+    printf("%d\n", json_to_int(NULL, -123))  # Output: -123
+    printf("%d\n", json_to_int("", -123))  # Output: -123
+    printf("%d\n", json_to_int("314", -123))  # Output: 314
+    printf("%d\n", json_to_int("3.14", -123))  # Output: -123
+    printf("%d\n", json_to_int(" 12.34e5", -123))  # Output: 1234000
+    printf("%d\n", json_to_int("-12.34e5", -123))  # Output: -1234000
+    # overflow at INT32_MIN and INT32_MAX
+    printf("%d\n", json_to_int("2147483646", -123))  # Output: 2147483646
+    printf("%d\n", json_to_int("2147483647", -123))  # Output: 2147483647
+    printf("%d\n", json_to_int("2147483648", -123))  # Output: -123
+    printf("%d\n", json_to_int("2147483649", -123))  # Output: -123
+    printf("%d\n", json_to_int("-2147483647", -123))  # Output: -2147483647
+    printf("%d\n", json_to_int("-2147483648", -123))  # Output: -2147483648
+    printf("%d\n", json_to_int("-2147483649", -123))  # Output: -123
+    printf("%d\n", json_to_int("-2147483650", -123))  # Output: -123
+
+def test_json_to_int64() -> None:
+    printf("--- json_to_int64 ---\n")  # Output: --- json_to_int64 ---
+
+    printf("%lld\n", json_to_int64(NULL, -123))  # Output: -123
+    printf("%lld\n", json_to_int64("", -123))  # Output: -123
+    printf("%lld\n", json_to_int64("314", -123))  # Output: 314
+    printf("%lld\n", json_to_int64("3.14", -123))  # Output: -123
+    printf("%lld\n", json_to_int64(" 12.34e5", -123))  # Output: 1234000
+    printf("%lld\n", json_to_int64("-12.34e5", -123))  # Output: -1234000
+    # overflow at INT64_MIN and INT64_MAX
+    printf("%lld\n", json_to_int64("9223372036854775806", -123))  # Output: 9223372036854775806
+    printf("%lld\n", json_to_int64("9223372036854775807", -123))  # Output: 9223372036854775807
+    printf("%lld\n", json_to_int64("9223372036854775808", -123))  # Output: -123
+    printf("%lld\n", json_to_int64("9223372036854775809", -123))  # Output: -123
+    printf("%lld\n", json_to_int64("-9223372036854775807", -123))  # Output: -9223372036854775807
+    printf("%lld\n", json_to_int64("-9223372036854775808", -123))  # Output: -9223372036854775808
+    printf("%lld\n", json_to_int64("-9223372036854775809", -123))  # Output: -123
+    printf("%lld\n", json_to_int64("-9223372036854775810", -123))  # Output: -123
+
+# Other functions rely on json_to_uint64(), so testing it extra carefully also
+# ensures the others are good.
+def test_json_to_uint64() -> None:
+    printf("--- json_to_uint64 ---\n")  # Output: --- json_to_uint64 ---
+
+    # Hopefully these exercise all corner cases with valid JSON numbers (AI generated)
+    fallback: uint64 = 500500500500
+    printf("%llu\n", json_to_uint64(NULL, fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64(" \t\r\n", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64(" \n\t42", fallback))  # Output: 42
+    printf("%llu\n", json_to_uint64("0", fallback))  # Output: 0
+    printf("%llu\n", json_to_uint64("-0", fallback))  # Output: 0
+    printf("%llu\n", json_to_uint64("-0.0e5", fallback))  # Output: 0
+    printf("%llu\n", json_to_uint64("-1", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("-Infinity", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("true", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("12.34", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("12.3e4", fallback))  # Output: 123000
+    printf("%llu\n", json_to_uint64("12.3E4", fallback))  # Output: 123000
+    printf("%llu\n", json_to_uint64("1e+5", fallback))  # Output: 100000
+    printf("%llu\n", json_to_uint64("1e-5", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("1200.0000", fallback))  # Output: 1200
+    printf("%llu\n", json_to_uint64("1e18", fallback))  # Output: 1000000000000000000
+    printf("%llu\n", json_to_uint64("1e19", fallback))  # Output: 10000000000000000000
+    printf("%llu\n", json_to_uint64("1e20", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("1e123456789", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("18446744073709551615", fallback))  # Output: 18446744073709551615
+    printf("%llu\n", json_to_uint64("18446744073709551616", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("99999999999999999999", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("1e+0", fallback))  # Output: 1
+    printf("%llu\n", json_to_uint64("1e-0", fallback))  # Output: 1
+    printf("%llu\n", json_to_uint64("1e00000005", fallback))  # Output: 100000
+    printf("%llu\n", json_to_uint64("1e0000000000000000005", fallback))  # Output: 100000
+    printf("%llu\n", json_to_uint64("1e99999999", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("1e-99999999", fallback))  # Output: 500500500500
+    printf("%llu\n", json_to_uint64("1.00000000000000000000e19", fallback))  # Output: 10000000000000000000
+    printf("%llu\n", json_to_uint64("1.2300e2", fallback))  # Output: 123
+    printf("%llu\n", json_to_uint64("100.00e-2", fallback))  # Output: 1
+    printf("%llu\n", json_to_uint64("123.e2", fallback))  # Output: 12300
+    printf("%llu\n", json_to_uint64("18446744073709551615e0", fallback))  # Output: 18446744073709551615
+    printf("%llu\n", json_to_uint64("1844674407370955161e1", fallback))  # Output: 18446744073709551610
+    printf("%llu\n", json_to_uint64("1844674407370955162e1", fallback))  # Output: 500500500500
+
+
+def test_random_mostly_invalid_integers() -> None:
+    # Let's try a bunch of random inputs. It doesn't matter what value
+    # json_to_uint64() returns as long as there's no UB or crash.
+    alphabet = "0123456789.-+Ee?"  # threw in ? just to get something else too
+    repeats = 100000
+    for r = 0; r < repeats; r++:
+        # Let's use malloc() and free() so that valgrind hopefully catches
+        # going out of bounds.
+        len = rand() % 30
+        s: byte* = malloc(len+1)
+        for i = 0; i < len; i++:
+            s[i] = alphabet[rand() % strlen(alphabet)]
+        s[len] = '\0'
+
+        json_to_int(s, 123)
+        json_to_int64(s, 123)
+        json_to_uint64(s, 123)
+        free(s)
+
+    printf("tried %d random strings\n", repeats)  # Output: tried 100000 random strings
+
+
 def test_json_from_github_api() -> None:
     file_content: byte[10000]
 
@@ -425,7 +532,11 @@ def main() -> int:
     test_bools_and_null()
     test_strings()
     test_match_with_json_equals_string()
-    test_numbers()
+    test_doubles()
+    test_json_to_int()
+    test_json_to_int64()
+    test_json_to_uint64()
+    test_random_mostly_invalid_integers()
     test_json_from_github_api()
 
     puts("ok")  # Output: ok

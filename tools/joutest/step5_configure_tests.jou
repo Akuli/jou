@@ -149,6 +149,25 @@ def figure_out_which_tests_succeeded_before(tests: List[Test]) -> None:
     free(file_content.ptr)
 
 
+def path_bytes_match(a: byte, b: byte) -> bool:
+    if WINDOWS and (a == '/' or a == '\\'):
+        return b == '/' or b == '\\'
+    return a == b
+
+
+# Same as strstr(path, substring) != NULL, except that "/" and "\" are considered
+# equal on Windows. This way "joutest foo/bar" works even though the paths of
+# tests contain backslashes.
+def path_contains(path: byte*, substring: byte*) -> bool:
+    for start = path; *start != '\0'; start++:
+        i = 0
+        while substring[i] != '\0' and path_bytes_match(start[i], substring[i]):
+            i++
+        if substring[i] == '\0':
+            return True
+    return False
+
+
 def test_matches_some_filter(test: Test*, filters: List[Filter]) -> bool:
     # Check path filters first, that's much faster because we don't need to
     # read the file content
@@ -156,7 +175,7 @@ def test_matches_some_filter(test: Test*, filters: List[Filter]) -> bool:
     for f = filters.ptr; f < filters.end(); f++:
         match f.kind:
             case FilterKind.Path:
-                if strstr(test.path, f.string) != NULL:
+                if path_contains(test.path, f.string):
                     return True
             case FilterKind.Content:
                 there_are_content_filters = True

@@ -1,6 +1,9 @@
 import "stdlib/assert.jou"
+import "stdlib/mem.jou"
 import "stdlib/io.jou"
+import "stdlib/list.jou"
 
+import "../../tools/joulsp/allocator.jou"
 import "../../tools/joulsp/analyzer/analyzer_state.jou"
 import "../../tools/joulsp/analyzer/files.jou"
 
@@ -36,6 +39,11 @@ def test_existing_file() -> None:
     puts(file.content)
     fflush(get_stdout())
 
+    # satisfy valgrind
+    for f = state.files.ptr; f < state.files.end(); f++:
+        (*f).allocator.free_everything()
+    free(state.files.ptr)
+
 
 def test_404() -> None:
     state = AnalyzerState{debug_prints = True}
@@ -65,6 +73,11 @@ def test_404() -> None:
     read_analyzer_file(&state, file)
     assert file.content == NULL
     assert file.error != NULL
+
+    # satisfy valgrind
+    for f = state.files.ptr; f < state.files.end(); f++:
+        (*f).allocator.free_everything()
+    free(state.files.ptr)
 
 
 def main() -> int:
