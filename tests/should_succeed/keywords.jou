@@ -45,8 +45,8 @@ def case_insensitive_comparator(p1: byte**, p2: byte**) -> int:
     return r
 
 
-def get_keywords_from_compiler_source() -> List[byte*]:
-    f = fopen("compiler/tokenizer.jou", "rb")
+def get_keywords_from_compiler_source(path: byte*) -> List[byte*]:
+    f = fopen(path, "rb")
     assert f != NULL
     line: byte[1024] = ""
 
@@ -137,13 +137,15 @@ def list_to_string(list: List[byte*]) -> byte*:
 def main() -> int:
     go_to_project_root()
 
-    keywords_compiler = list_to_string(get_keywords_from_compiler_source())
+    keywords_compiler = list_to_string(get_keywords_from_compiler_source("compiler/tokenizer.jou"))
+    keywords_joulsp = list_to_string(get_keywords_from_compiler_source("tools/joulsp/analyzer/tokenizer.jou"))
     keywords_doc = list_to_string(get_keywords_from_documentation())
 
-    if strcmp(keywords_compiler, keywords_doc) != 0:
+    if strcmp(keywords_compiler, keywords_doc) != 0 or strcmp(keywords_joulsp, keywords_doc) != 0:
         printf("Keywords are defined differently in different places!\n")
-        printf("  Compiler:      %s\n", keywords_compiler)
-        printf("  Documentation: %s\n", keywords_doc)
+        printf("  compiler:      %s\n", keywords_compiler)
+        printf("  joulsp:        %s\n", keywords_joulsp)
+        printf("  documentation: %s\n", keywords_doc)
         return 1
 
     printf("ok\n")  # Output: ok

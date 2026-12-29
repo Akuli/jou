@@ -62,6 +62,7 @@ def find_or_create_analyzer_file(state: AnalyzerState*, path: byte*) -> Analyzer
     if existing != NULL:
         return existing
 
+    # Allocate the file with its own allocator
     temp = Allocator{}
     file: AnalyzerFile* = temp.alloc(sizeof(*file))
     *file = AnalyzerFile{allocator = temp, size = -1, mtime_ns = -1, is_jou_file = ends_with_ignore_case(path, ".jou")}

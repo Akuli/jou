@@ -1,8 +1,21 @@
 import "stdlib/assert.jou"
+import "stdlib/io.jou"
 import "stdlib/intnative.jou"
 
 import "../allocator.jou"
-import "./analyzer_state.jou"
+
+
+@public
+class Diagnostic:
+    # If you have source file bigger than 2GB, you're screwed anyway
+    start_offset: int
+    end_offset: int
+    text: byte*
+
+    @public
+    def print(self) -> None:
+        fprintf(get_stderr(), "bytes %d to %d: %s\n", self.start_offset, self.end_offset, self.text)
+        fflush(get_stderr())
 
 
 @public
@@ -27,3 +40,12 @@ class DiagnosticsCollector:
             text = self.allocator.strdup(text),
         }
         self.out.append(self.allocator, diag)
+
+    @public
+    def print(self) -> None:
+        fprintf(get_stderr(), "%d diagnostics:\n", self.out.len)
+        for d = self.out.ptr; d < self.out.end(); d++:
+            fprintf(get_stderr(), "  ")
+            d.print()
+        fprintf(get_stderr(), "\n")
+        fflush(get_stderr())

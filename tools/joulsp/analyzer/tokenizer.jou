@@ -5,7 +5,6 @@ import "stdlib/str.jou"
 import "stdlib/utf8.jou"
 
 import "../allocator.jou"
-import "./analyzer_state.jou"
 import "./diagnostics.jou"
 import "./token.jou"
 import "../big_buffer.jou"
@@ -299,8 +298,7 @@ def is_valid_double(slice: Slice[byte]) -> bool:
 
 
 class TokenizerState:
-    indent_level: int
-    dc: DiagnosticsCollector
+    dc: DiagnosticsCollector*
     ptr: byte*  # pointer into code, this is what the tokenizer is looking at, '\0' terminated
 
 
@@ -410,10 +408,27 @@ def operator(state: TokenizerState*, next_token: Token*) -> None:
 
     state.ptr = next_token.slice.end()
 
-# TODO: indentation tokens
-def space(state: TokenizerState*) -> None:
-    assert *state.ptr == ' '
-    state.ptr++
+def indent(state: TokenizerState*, next_token: Token*) -> None:
+    n = 0
+    while state.ptr[n] == ' ':
+        n++
+    assert n > 0
+
+    # If there's indent of e.g. 11 spaces, consume it as 8 spaces + 3 spaces.
+    #
+    # This way we can later replace the 3-space part with an error. We not only
+    # show an error, but place an error token where the 3-space part was. This
+    # way we don't spam the user with more errors on the rest of the badly
+    # indented line.
+    #
+    # We can't immediately make an error where the 3-space indent is, because
+    # if all this happens inside parentheses, all indents are ignored anyway.
+    if n > 4:
+        n &= ~3
+
+    *next_token = Token{kind = TokenKind.Indent, slice = Slice[byte]{ptr = state.ptr, len = n}}
+    state.ptr = &state.ptr[n]
+
 
 def name_or_keyword(state: TokenizerState*, next_token: Token*) -> None:
     *next_token = Token{slice = Slice[byte]{ptr = state.ptr}}
@@ -468,66 +483,6 @@ def bad_byte(state: TokenizerState*, next_token: Token*) -> None:
     state.dc.add_error(next_token.slice, big_buffer)
 
 
-# This accesses the tokens directly, because this may create multiple tokens at
-# the same location.
-def handle_indentation(state: TokenizerState*, tokens: Slice[Token]*, allocator: Allocator*) -> None:
-    assert tokens.len == 0 or tokens.end()[-1].kind == TokenKind.Newline
-
-    # Go to start of next line that isn't blank or comment-only, for two reasons:
-    #   - Delete duplicate newlines
-    #   - Set location of indent/dedent tokens as it should be
-    while True:
-        p = state.ptr
-        while *p == ' ' or *p == '\r':
-            p++
-        if *p == '#':
-            while *p != '\n' and *p != '\0':
-                p++
-        if *p == '\n':
-            state.ptr = &p[1]
-        else:
-            break
-
-    # Find out what indentation level we are entering
-    n = strspn(state.ptr, " ") as int
-    if state.ptr[n] == '\0':
-        # End of file when last line has whitespace/comments but no trailing
-        # newline character
-        n = 0
-
-    if n % 4 == 0:
-        if tokens.len == 0 and n != 0:
-            state.dc.add_error(Slice[byte]{ptr = state.ptr, len = n}, "first line of code cannot be indented")
-
-        # Create indent tokens
-        while state.indent_level < n:
-            tokens.append(allocator, Token{kind = TokenKind.Indent, slice = Slice[byte]{ptr = &state.ptr[state.indent_level], len = 4}})
-            state.indent_level += 4
-
-        # Create dedent tokens
-        if state.indent_level > n:
-            if n == 0:
-                # We dedent all the way to column zero. Use previous newline's
-                # location for the dedents, so that we at least have something
-                # that is visible (not zero-length).
-                assert tokens.len > 0
-                assert tokens.end()[-1].kind == TokenKind.Newline
-                dedent_slice = tokens.end()[-1].slice
-            else:
-                dedent_slice = Slice[byte]{ptr = state.ptr, len = n}
-            while state.indent_level > n:
-                tokens.append(allocator, Token{kind = TokenKind.Dedent, slice = dedent_slice})
-                state.indent_level -= 4
-
-        assert state.indent_level == n
-
-    else:
-        state.dc.add_error(Slice[byte]{ptr = state.ptr, len = n}, "indentation must be a multiple of 4 spaces")
-        tokens.append(allocator, Token{kind = TokenKind.Error, slice = Slice[byte]{ptr = state.ptr, len = n}})
-
-    state.ptr = &state.ptr[n]
-
-
 def flip_paren(c: byte) -> byte:
     match c:
         case '(':
@@ -545,7 +500,7 @@ def flip_paren(c: byte) -> byte:
         case _:
             assert False
 
-def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, temp_allocator: Allocator*) -> None:
+def handle_parentheses(dc: DiagnosticsCollector*, tokens: Slice[Token], temp_allocator: Allocator*) -> None:
     # It's tempting to put here a fixed depth limit here, but it's easier to
     # do this dynamically. If I want to make it impossible to crash the
     # parser, I need recursion limits in the parser anyway, because not all
@@ -557,7 +512,7 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, temp_allocator
     checkpoint = temp_allocator.bytes_allocated
     stack = Slice[Token*]{}  # opening parentheses
 
-    for t = tokens; t.kind != TokenKind.EndOfFile; t++:
+    for t = tokens.ptr; t < tokens.end(); t++:
         if t.is_operator("(") or t.is_operator("[") or t.is_operator("{"):
             stack.append(temp_allocator, t)
         if t.is_operator(")") or t.is_operator("]") or t.is_operator("}"):
@@ -593,35 +548,73 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Token*, temp_allocator
     temp_allocator.reset(checkpoint)
 
 
+# This function assumes that the parentheses match already!
+def ignore_whitespace_inside_parentheses(tokens: Slice[Token]*) -> None:
+    depth = 0
+    new_len = 0
+
+    for t = tokens.ptr; t < tokens.end(); t++:
+        if t.is_open_paren():
+            depth++
+        if t.is_close_paren():
+            depth--
+        if depth == 0 or (t.kind != TokenKind.Newline and t.kind != TokenKind.Indent):
+            tokens.ptr[new_len++] = *t
+
+    assert depth == 0
+    tokens.len = new_len
+
+# Jou allows trailing commas absolutely everywhere :)
+# This function assumes that the parentheses match already!
+#
+# TODO: test foo(,) it should be error
+#
+# TODO: delete this? It's currently not used, because turns out it didn't
+# simplify code elsewhere like I thought it would.
+#def remove_trailing_commas(t: Token*) -> None:
+#    tokens_start = t
+#    out = t
+#
+#    for ; t.kind != TokenKind.EndOfFile; t++:
+#        if not (t > tokens_start and not is_open(&t[-1]) and t.is_operator(",") and is_close(&t[1])):
+#            *out++ = *t
+#
+#    *out = *t
+
+def add_errors_for_indents_that_are_not_multiple_of_4_spaces(tokens: Slice[Token], dc: DiagnosticsCollector*) -> None:
+    # By the time we get here, any bad indent bigger than 4 spaces has been
+    # split into two parts. For example: 11 spaces = 8 spaces + 3 spaces. The
+    # smaller end part becomes an error here.
+    for t = tokens.ptr; t < tokens.end(); t++:
+        if t.kind == TokenKind.Indent and t.slice.len < 4:
+            dc.add_error(t.slice, "indentation must be a multiple of 4 spaces")
+            # It's important to leave an error token in, so that we don't spam
+            # the user with more errors on the same line.
+            t.kind = TokenKind.Error  # prevents getting more errors on the same line
+
+
+# TODO: refuse to tokenize if more than 1GB of code, prevents various integer overflow bugs
 @public
-def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allocator*) -> Token*:
+def tokenize(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -> Slice[Token]:
     # There should be a zero byte after the code. That is used to check for end
     # once we confirm there are no zero bytes inside.
     assert code.ptr != NULL
     assert *code.end() == '\0'
 
-    state = TokenizerState{
-        dc = DiagnosticsCollector{
-            # TODO: use a different allocator for diagnostics and the tokens?
-            allocator = allocator,
-            out = diagnostics,
-            file_content_start = code.ptr,
-        },
-        ptr = code.ptr,
-    }
+    assert dc.file_content_start == code.ptr
+
+    state = TokenizerState{dc = dc, ptr = code.ptr}
     tokens = Slice[Token]{}
 
-    if simple_file_content_checks(code, &state.dc):
+    if simple_file_content_checks(code, dc):
         # Should be no zero bytes inside
         assert strlen(state.ptr) == code.len
 
-        handle_indentation(&state, &tokens, allocator)
-
         while *state.ptr != '\0':
             next_token = Token{}
-            assert next_token.kind == TokenKind.EndOfFile
-
             prev_ptr = state.ptr
+            skip_spaces_after = (*state.ptr != '\n' and *state.ptr != ' ')
+
             match *state.ptr:
                 case '#':
                     comment(&state)
@@ -630,17 +623,28 @@ def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allo
                 case '@':
                     decorator(&state, &next_token)
                 case ' ':
-                    space(&state)
-                    assert state.ptr > prev_ptr
-                    continue
+                    # Most spaces are skipped before we even get here.
+                    # Indents inside parentheses are removed later.
+                    indent(&state, &next_token)
                 case '"' | '\'':
                     string_or_byte(&state, &next_token)
                 case '\r' | '\t':
                     # These are handled elsewhere
                     state.ptr++
                     continue
+
                 case '\n':
+                    # Delete indents just before a newline
+                    while tokens.len > 0 and tokens.end()[-1].kind == TokenKind.Indent:
+                        tokens.pop()
+
                     newline(&state, &next_token)
+                    assert state.ptr > prev_ptr
+
+                    # Don't add duplicate newlines
+                    if tokens.len == 0 or tokens.end()[-1].kind == TokenKind.Newline:
+                        continue
+
                 case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9':
                     number(&state, &next_token)
                 case (
@@ -659,28 +663,39 @@ def tokenize(code: Slice[byte], diagnostics: Slice[Diagnostic]*, allocator: Allo
             # eat all your RAM. Yum yum indeed.
             assert state.ptr > prev_ptr
 
-            assert next_token.kind != TokenKind.EndOfFile
+            if skip_spaces_after:
+                while *state.ptr == ' ':
+                    state.ptr++
+
             tokens.append(allocator, next_token)
 
-            if next_token.kind == TokenKind.Newline:
-                handle_indentation(&state, &tokens, allocator)
-
-        if state.indent_level > 0:
-            # There's no trailing newline at the end of the file. Let's pretend
-            # that there is, so that it's easier to parse: a statement always
-            # ends with a newline or matching indent/dedent.
-            assert tokens.len > 0
-            assert tokens.end()[-1].kind != TokenKind.Newline
-            tokens.append(allocator, Token{kind = TokenKind.Newline, slice = tokens.end()[-1].slice})
-            handle_indentation(&state, &tokens, allocator)
-
-    tokens.append(allocator, Token{kind = TokenKind.EndOfFile, slice = Slice[byte]{ptr = code.end()}})
+    while tokens.len > 0 and (tokens.end()[-1].kind == TokenKind.Newline or tokens.end()[-1].kind == TokenKind.Indent):
+        tokens.len--
 
     # TODO: Don't create a new allocator just for this. We can use and reset an
     #       allocator as long as it's not the same one that is used for
     #       diagnostics.
     temp_allocator = Allocator{}
-    handle_parentheses(&state.dc, tokens.ptr, &temp_allocator)
+    handle_parentheses(dc, tokens, &temp_allocator)
     temp_allocator.free_everything()
 
-    return tokens.ptr
+    ignore_whitespace_inside_parentheses(&tokens)
+    add_errors_for_indents_that_are_not_multiple_of_4_spaces(tokens, dc)
+
+    return tokens
+
+
+# quick and dirty test
+def main() -> int:
+    allocator = Allocator{}
+    code = "def main() -> int:\n    "
+    diags = Slice[Diagnostic]{}
+    dc = DiagnosticsCollector{allocator = &allocator, file_content_start = code, out = &diags}
+
+    tokens = tokenize(Slice[byte]{ptr = code, len = strlen(code)}, &dc, &allocator)
+
+    for d = diags.ptr; d < diags.end(); d++:
+        d.print()
+    for t = tokens.ptr; t < tokens.end(); t++:
+        t.print()
+    return 0
