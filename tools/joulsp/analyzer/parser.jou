@@ -167,10 +167,10 @@ def parse_name_type(state: ParserState*, start: Token*, end: Token*, what_is_it:
     if name_end != &start[1] or start.kind != TokenKind.Name:
         if name_end == start:
             # TODO: test this error
-            # TODO: code reuse with function/method parameter?
             snprintf(big_buffer, sizeof(big_buffer), "missing %s name", what_is_it)
             error_at_position(state, start[-1].slice.end(), big_buffer)
         else:
+            # TODO: test this error
             snprintf(big_buffer, sizeof(big_buffer), "invalid %s name", what_is_it)
             error(state, start, name_end, big_buffer)
         result.name = error1_error2_error3(state, error_counter)
@@ -179,7 +179,6 @@ def parse_name_type(state: ParserState*, start: Token*, end: Token*, what_is_it:
 
     colon = name_end
     if colon == end or not colon.is_operator(":"):
-        # TODO: code reuse with function/method parameter?
         # TODO: test this error
         snprintf(big_buffer, sizeof(big_buffer), "missing ':' after %s name", what_is_it)
         error_at_position(state, colon[-1].slice.end(), big_buffer)
@@ -351,6 +350,7 @@ def parse_elementary_expression(state: ParserState*, start: Token*, end: Token*)
             case _:
                 pass
 
+    # TODO: test this error
     error(state, start, end, "invalid expression")
     return AstExpression{}
 
@@ -420,6 +420,7 @@ def parse_import(state: ParserState*, start: Token*, end: Token*) -> AstStatemen
     path = parse_string(state, start)
 
     if path[0] != '.' and not starts_with(path, "stdlib/"):
+        # TODO: test this error
         error_at_token(state, start, "import path must start with 'stdlib/' (standard-library import) or a dot (relative import)")
         return AstStatement{}
 
@@ -429,7 +430,8 @@ def parse_pass(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
     assert start < end
     assert start.is_keyword("pass")
     if &start[1] < end:
-        error(state, &start[1], end, "there shouldn't be anything 'pass'")
+        # TODO: test this error
+        error(state, &start[1], end, "there shouldn't be anything after 'pass'")
     return AstStatement{kind = AstStatementKind.Pass}
 
 def parse_return(state: ParserState*, start: Token*, end: Token*) -> AstStatement:
@@ -552,6 +554,7 @@ def parse_statement(state: ParserState*, start: Token*, end: Token*) -> AstState
         assert indent < end
         assert indent.kind == TokenKind.Indent
         assert indent.slice.len > state.indent_level
+        # TODO: test this error
         # TODO: why does the following example emit two errors? (indents: 6 spaces, 8 spaces)
         #def main() -> int:
         #      puts("Hello World")
@@ -611,6 +614,7 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
         line = take_first_line(&start, end)
 
         if get_indent(line.ptr) > state.indent_level:
+            # TODO: test this error
             error_at_extra_indent(state, line.ptr, "this line should be indented less")
             result.append(state.allocator, AstStatement{})
 
@@ -635,6 +639,7 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
                 if ndecos < array_count(decos):
                     decos[ndecos++] = line
                 else:
+                    # TODO: test this error
                     error(state, line.ptr, line.end(), "too many decorators")
             else:
                 # We got first line of a statement. Find out where the last line is.
@@ -652,6 +657,7 @@ def parse_multiple_statements(state: ParserState*, start: Token*, end: Token*) -
                 result.append(state.allocator, stmt)
 
     if ndecos > 0:
+        # TODO: test this error
         error_at_token(state, decos[ndecos-1].ptr, "there's nothing below this decorator for it to decorate")
 
     return result
@@ -664,6 +670,7 @@ def check_start_of_indented_block(state: ParserState*, start: Token*, end: Token
     assert start > state.all_tokens.ptr  # start[-1] is a thing
 
     if start == end or not start.is_operator(":"):
+        # TODO: test this error
         error_at_position(state, start[-1].slice.end(), "missing ':'")
         return False
     colon = start++
@@ -672,12 +679,14 @@ def check_start_of_indented_block(state: ParserState*, start: Token*, end: Token
     while first_line_end < end and first_line_end.kind != TokenKind.Newline:
         first_line_end++
     if first_line_end > start:
+        # TODO: test this error
         error(state, start, first_line_end, "you cannot put code after ':' on the same line")
         return False
 
     assert start == end or start.kind == TokenKind.Newline
     if start == end or &start[1] == end:
         # There's no newline at all, or nothing after it
+        # TODO: test this error
         error_at_position(state, colon.slice.end(), "there must be an indented line of code after ':'")
         return False
 
