@@ -353,31 +353,7 @@ def parse_elementary_expression(state: ParserState*, start: Token*, end: Token*)
 
     error(state, start, end, "invalid expression")
     return AstExpression{}
-#
-#
-#def parse_call(state: ParserState*, func: AstExpression) -> AstExpression:
-#    assert state.token.is_operator("(")
-#    state.token++
-#
-#    result = AstExpression{kind = AstExpressionKind.Call}
-#
-#    result.function = state.allocator.alloc(sizeof(*result.function))
-#    *result.function = func
-#
-#    while not state.token.is_operator(")"):
-#        arg = parse_expression(state)  # TODO: recursion depth limit
-#        result.args.append(state.allocator, arg)
-#
-#        if not state.token.is_operator(","):
-#            break
-#        state.token++
-#
-#    if not state.token.is_operator(")"):
-#        expected_got_error(state, "')' to end the arguments")
-#        return AstExpression{}
-#    state.token++
-#
-#    return result
+
 
 def parse_expression_with_calls(state: ParserState*, start: Token*, end: Token*) -> AstExpression:
     assert start < end
@@ -727,44 +703,6 @@ def parse_indented_block(state: ParserState*, start: Token*, end: Token*) -> Sli
     return result
 
 
-#def (state: ParserState*) -> Slice[AstStatement]:
-#    old_indent_level = state.indent_level
-#    state.indent_level += 4
-#
-#    result = Slice[AstStatement]{}
-#    while state.token.kind == TokenKind.Indent and state.token.slice.len > old_indent_level:
-#        if state.token.slice.len == state.indent_level:
-#            state.token++
-#            stmt = parse_statement(state)
-#            assert state.indent_level == old_indent_level + 4  # If this fails, you forgot to restore it somewhere
-#        else:
-#            if state.token.slice.len % 4 == 0:
-#                # TODO: test this error
-#                error_at_token(state, "unexpected indentation")
-#            else:
-#                # TODO: test this error
-#                error_at_token(state, "indentation must be a multiple of 4 spaces")
-#            stmt = AstStatement{}
-#            skip_to_end_of_line(&state.token)
-#            if state.token.kind != TokenKind.EndOfFile:
-#                state.token++
-#        result.append(state.allocator, stmt)
-#
-#    state.indent_level = old_indent_level
-#    return result
-#
-#
-def parse_file(state: ParserState*, start: Token*, end: Token*) -> Ast:
-    ast = Ast{}
-
-    if start < end and start.kind == TokenKind.Indent:
-        # TODO: test this error
-        error_at_token(state, start, "the first line of the file cannot be indented")
-        start++
-    ast.body = parse_multiple_statements(state, start, end)
-    return ast
-
-
 @public
 def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -> Ast:
     temp_allocator = Allocator{}
@@ -776,7 +714,7 @@ def parse(code: Slice[byte], dc: DiagnosticsCollector*, allocator: Allocator*) -
         the_entire_source_code = code,
         all_tokens = tokens,
     }
-    ast = parse_file(&state, tokens.ptr, tokens.end())
+    ast = Ast{body = parse_multiple_statements(&state, tokens.ptr, tokens.end())}
 
     temp_allocator.free_everything()
     return ast
