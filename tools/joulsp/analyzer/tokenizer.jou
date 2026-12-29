@@ -548,20 +548,16 @@ def handle_parentheses(dc: DiagnosticsCollector*, tokens: Slice[Token], temp_all
     temp_allocator.reset(checkpoint)
 
 
-def is_open(t: Token*) -> bool:
-    return t.is_operator("(") or t.is_operator("[") or t.is_operator("{")
-def is_close(t: Token*) -> bool:
-    return t.is_operator(")") or t.is_operator("]") or t.is_operator("}")
-
-
 # This function assumes that the parentheses match already!
 def ignore_whitespace_inside_parentheses(tokens: Slice[Token]*) -> None:
     depth = 0
     new_len = 0
 
     for t = tokens.ptr; t < tokens.end(); t++:
-        depth += is_open(t) as int
-        depth -= is_close(t) as int
+        if t.is_open_paren():
+            depth++
+        if t.is_close_paren():
+            depth--
         if depth == 0 or (t.kind != TokenKind.Newline and t.kind != TokenKind.Indent):
             tokens.ptr[new_len++] = *t
 
