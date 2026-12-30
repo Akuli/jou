@@ -79,7 +79,7 @@ numbered_commits=(
 #
 #   2.  Delete tmp/bootstrap_cache and `jou_bootstrap`. Run `make`. Fix any
 #       errors you get until `make` succeeds.
-bootstrap_transpiler_numbered_commit=035_ab49508bdb65f119f9c944dbdbd886cd6d623fee
+bootstrap_transpiler_numbered_commit=036_6640b75bffcbe851ce9a2556b03966e18fbaa1c4
 
 if [[ "${OS:=$(uname)}" =~ Windows ]]; then
     source activate
