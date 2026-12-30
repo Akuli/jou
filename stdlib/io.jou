@@ -150,15 +150,6 @@ if WINDOWS:
     @public
     @inline
     def fopen(path: byte*, mode: byte*) -> FILE*:
-        if is_ascii_string(path) and is_ascii_string(mode):
-            # Easy/fast path for simple strings
-            wpath = string_to_windows(path, NULL, 0)
-            wmode = string_to_windows(mode, NULL, 0)
-            f = _wfopen(wpath, wmode)
-            free(wpath)
-            free(wmode)
-            return f
-
         wpath = string_to_windows(path, NULL, 0)
         wmode = string_to_windows(mode, NULL, 0)
         f = _wfopen(wpath, wmode)
