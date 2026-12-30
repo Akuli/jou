@@ -303,9 +303,8 @@ class JouType:
             # Use a typedef to get sane syntax for these bad boiis
             n = next(GLOBAL_NAME_COUNTER)
             assert self.funcptr_argtypes is not None
-            assert self.funcptr_return_type is not None
             args = ", ".join(at.to_c() for at in self.funcptr_argtypes) or "void"
-            return_type = self.funcptr_return_type.to_c()
+            return_type = "void" if self.funcptr_return_type is None else self.funcptr_return_type.to_c()
             print(f"// Create typedef for Jou funcptr type {self.name}")
             print(f"typedef {return_type} (*funcptr{n})({args});")
             print()
