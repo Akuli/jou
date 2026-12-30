@@ -1,58 +1,112 @@
 import "stdlib/assert.jou"
-import "stdlib/ascii.jou"
 import "stdlib/str.jou"
 import "stdlib/io.jou"
 
 
-def add_space(s: byte*) -> None:
-    if ends_with(s, "A"):
-        strcpy(&s[strlen(s) - 1], " A")
-    if ends_with(s, "W"):
-        strcpy(&s[strlen(s) - 1], " W")
+def strcmp_with_A_and_W_handling(s1: byte*, s2: byte*) -> int:
+    a_tail = " A"
+    w_tail = " W"
+    while *s1 != '\0' or *s2 != '\0':
+        # Ensure that MoveFileA and MoveFileW come before MoveFileExA and MoveFileExW
+        if strcmp(s1, "A") == 0 and s1 != &a_tail[1]:
+            s1 = a_tail
+        if strcmp(s2, "A") == 0 and s2 != &a_tail[1]:
+            s2 = a_tail
+        if strcmp(s1, "W") == 0 and s1 != &w_tail[1]:
+            s1 = w_tail
+        if strcmp(s2, "W") == 0 and s2 != &w_tail[1]:
+            s2 = w_tail
+        diff = (*s1++ as int) - (*s2++ as int)
+        if diff != 0:
+            return diff
+    return 0
 
-def remove_space(s: byte*) -> None:
-    if ends_with(s, " A"):
-        strcpy(&s[strlen(s) - 2], "A")
-    if ends_with(s, " W"):
-        strcpy(&s[strlen(s) - 2], "W")
+def get_name(p: byte*) -> byte*:
+    p = strstr(p, " ")
+    assert p != NULL
+    p++
+    p[strcspn(p, "(:")] = '\0'
+    return p
 
 
-global big_buffer: byte[1_000_000]
-
-def check(path: byte*, prefix: byte*, prefix_description: byte*) -> None:
+def check_types(path: byte*) -> None:
     f = fopen(path, "rb")
     assert f != NULL
 
-    prev_name, name: byte[500]
+    prev_name: byte[500]
     prev_name[0] = '\0'
     prev_lineno = -1
 
-    for lineno = 1; fgets(big_buffer, sizeof(big_buffer), f) != NULL; lineno++:
-        if starts_with(big_buffer, prefix):
-            snprintf(name, sizeof(name) - 10, "%.*s", strcspn(&big_buffer[strlen(prefix)], "(:") as int, &big_buffer[strlen(prefix)])
-            trim_ascii_whitespace(name)
+    line: byte[1024]
+    for lineno = 1; fgets(line, sizeof(line), f) != NULL; lineno++:
+        if starts_with(line, "class ") or starts_with(line, "enum "):
+            name = get_name(line)
 
-            # Make sure that FooA and FooW go together
-            add_space(name)
-            add_space(prev_name)
-            cmp = strcmp(prev_name, name)
-            remove_space(name)
-            remove_space(prev_name)
-
-            if cmp > 0:
-                printf("%s statements are not in alphabetical order:\n", prefix_description)
+            if strcmp_with_A_and_W_handling(prev_name, name) > 0:
+                printf("Types are not in alphabetical order:\n")
                 printf("  %s:%d: %s\n", path, prev_lineno, prev_name)
                 printf("  %s:%d: %s\n", path, lineno, name)
                 printf("\n")
 
             prev_lineno = lineno
-            strcpy(prev_name, name)
+            snprintf(prev_name, sizeof(prev_name), "%s", name)
+
+    fclose(f)
+
+
+def check_functions(path: byte*) -> None:
+    f = fopen(path, "rb")
+    assert f != NULL
+
+    prev_name: byte[500]
+    prev_name[0] = '\0'
+    prev_lineno = -1
+
+    line: byte[1024]
+    for lineno = 1; fgets(line, sizeof(line), f) != NULL; lineno++:
+        if starts_with(line, "declare "):
+            name = get_name(line)
+
+            if strcmp_with_A_and_W_handling(prev_name, name) > 0:
+                printf("Functions are not in alphabetical order:\n")
+                printf("  %s:%d: %s\n", path, prev_lineno, prev_name)
+                printf("  %s:%d: %s\n", path, lineno, name)
+                printf("\n")
+
+            prev_lineno = lineno
+            snprintf(prev_name, sizeof(prev_name), "%s", name)
+
+    fclose(f)
+
+
+def check_constants(path: byte*) -> None:
+    f = fopen(path, "rb")
+    assert f != NULL
+
+    prev_name: byte[500]
+    prev_name[0] = '\0'
+    prev_lineno = -1
+
+    line: byte[1024]
+    for lineno = 1; fgets(line, sizeof(line), f) != NULL; lineno++:
+        if starts_with(line, "const "):
+            name = get_name(line)
+
+            if strcmp_with_A_and_W_handling(prev_name, name) > 0:
+                printf("Constants are not in alphabetical order:\n")
+                printf("  %s:%d: %s\n", path, prev_lineno, prev_name)
+                printf("  %s:%d: %s\n", path, lineno, name)
+                printf("\n")
+
+            prev_lineno = lineno
+            snprintf(prev_name, sizeof(prev_name), "%s", name)
 
     fclose(f)
 
 
 def main() -> int:
-    check("stdlib/windows_api/kernel32.jou", "declare ", "Function declarations")
-    check("stdlib/windows_api/kernel32.jou", "class ", "Classes")
+    check_types("stdlib/windows_api/kernel32.jou")
+    check_functions("stdlib/windows_api/kernel32.jou")
+    check_constants("stdlib/windows_api/kernel32.jou")
 
     return 0
