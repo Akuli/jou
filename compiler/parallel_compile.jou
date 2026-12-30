@@ -112,6 +112,11 @@ def optimize(state: ThreadLocalCompilerState*, module: LLVMModule*, level: int) 
         filename = LLVMGetSourceFileName(module, &len)
         printf("[thread %zx] Optimizing %s (level %d)\n", pthread_self(), filename, level)
 
+    options = LLVMCreatePassBuilderOptions()
+    error = LLVMRunPasses(module, "memcpyopt", state.target.machine, options)
+    LLVMDisposePassBuilderOptions(options)
+    assert error == NULL  # I've never seen this fail
+
     assert 1 <= level and level <= 3
     passes: byte[100]
     sprintf(passes, "default<O%d>", level)
