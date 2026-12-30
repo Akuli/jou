@@ -138,7 +138,8 @@ def optimize(state: ThreadLocalCompilerState*, module: LLVMModule*, level: int) 
     if level == 0:
         passes = "memcpyopt"
     else:
-        # I don't know why memcpyopt must be in parentheses
+        # Yes, function(...) is needed here but not when running just memcpyopt.
+        # LLVM is weird.
         sprintf(passes, "function(memcpyopt),default<O%d>", level)
 
     options = LLVMCreatePassBuilderOptions()
