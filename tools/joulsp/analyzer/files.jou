@@ -15,31 +15,34 @@ import "./stat.jou"
 
 
 @inline
-def normalize_path_byte(b: byte) -> byte:
-    if WINDOWS:
-        # Non-ASCII is also case-insensitive on windows, but this should be
-        # good enough for anything practical
-        if 'A' <= b and b <= 'Z':
-            return 'a' + (b - 'A')
-        if b == '\\':
-            return '/'
+def normalize_windows_path_byte(b: byte) -> byte:
+    # Non-ASCII is also case-insensitive on windows, but this should be
+    # good enough for anything practical
+    if 'A' <= b and b <= 'Z':
+        return 'a' + (b - 'A')
+    if b == '\\':
+        return '/'
     return b
 
-def path_strcmp(a: byte*, b: byte*) -> int:
+def windows_path_strcmp(a: byte*, b: byte*) -> int:
     while *a != '\0' or *b != '\0':
-        a_byte = normalize_path_byte(*a++)
-        b_byte = normalize_path_byte(*b++)
+        a_byte = normalize_windows_path_byte(*a++)
+        b_byte = normalize_windows_path_byte(*b++)
         if a_byte != b_byte:
             return (a_byte as int) - (b_byte as int)
     return 0
 
-
 # Returned pointer stays stable for a pretty long time
 @public
 def find_analyzer_file(state: AnalyzerState*, path: byte*) -> AnalyzerFile*:
+    if state.windows_paths:
+        compare = windows_path_strcmp
+    else:
+        compare = strcmp
+
     # A hash table should be added if this becomes a bottleneck
     for p = state.files.ptr; p < state.files.end(); p++:
-        if path_strcmp((*p).path, path) == 0:
+        if compare((*p).path, path) == 0:
             return *p
     return NULL
 
