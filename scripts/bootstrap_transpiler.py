@@ -17,6 +17,7 @@ from the full Jou compiler:
 
 from __future__ import annotations
 
+import platform
 import argparse
 import itertools
 import functools
@@ -1302,6 +1303,8 @@ def parse_file(path):
         "NETBSD": jou_bool(sys.platform.startswith("netbsd")),
         "LINUX": jou_bool(sys.platform.startswith("linux")),
         "IS_32BIT": jou_bool(sys.maxsize < 2**32),
+        "X86_CPU": jou_bool(platform.machine().lower() in ["x86", "x86_64", "amd64", "i386", "i486", "i586", "i686"]),
+        "ARM_CPU": jou_bool(platform.machine().lower().startswith(("arm", "aarch64"))),
     }
     ENUMS[path] = {}
 

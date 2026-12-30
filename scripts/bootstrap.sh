@@ -70,20 +70,16 @@ numbered_commits=(
 #
 # Updating this:
 #
-#   1.  Before you begin, compute a hash (e.g. SHA-256) of `jou_bootstrap`.
-#
-#   2.  Change this to point at the next commit in numbered_commits. Experience
+#   1.  Change this to point at the next commit in numbered_commits. Experience
 #       has shown that it's a very good idea to go one commit at a time! If you
 #       don't, the bootstrapping can fail for multiple reasons, and it's easy
-#       enough to get confused with just one reason for failure.
+#       enough to get confused with just one reason for failure. If needed, you
+#       can add more commits between two commits of numbered_commits and then
+#       go one by one.
 #
-#   3.  Delete tmp/bootstrap_cache and `jou_bootstrap`. Run `make`. Fix any
+#   2.  Delete tmp/bootstrap_cache and `jou_bootstrap`. Run `make`. Fix any
 #       errors you get until `make` succeeds.
-#
-#   4.  Verify that the hash of `jou_bootstrap` didn't change. This means that
-#       there's no need to test anything, because the bootstrapping still
-#       produces the exactly same binary.
-bootstrap_transpiler_numbered_commit=033_7158693938398b9cb90f6a8acccd08d975120a6e
+bootstrap_transpiler_numbered_commit=034_d96cc8079855654e08d69265a3130e23dcc704fb
 
 if [[ "${OS:=$(uname)}" =~ Windows ]]; then
     source activate
