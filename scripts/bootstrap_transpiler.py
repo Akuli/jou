@@ -1150,9 +1150,8 @@ class Parser:
             elif self.tokens[0].code == "global":
                 self.eat("global")
                 name, type, value = self.parse_name_type_value()
-                assert value is None
                 self.eat("newline")
-                result = ("global_var_def", name, type, decors)
+                result = ("global_var_def", name, type, value, decors)
             elif self.tokens[0].code == "class":
                 result = self.parse_class(decors)
             elif self.tokens[0].code == "union":
@@ -1668,7 +1667,8 @@ def find_global_var_ptr(path, varname):
         if ast[:2] == ("global_var_def", varname):
             # Create new global variable
             # TODO: numbered naming for non-public globals?
-            _, _, vartype_ast, decors, location = ast
+            _, _, vartype_ast, value_ast, decors, location = ast
+            assert value_ast is None, value_ast
             vartype = type_from_ast(path, vartype_ast)
             vartype_c = vartype.to_c()
             print(f"// Create global variable {varname} according to {path}.")
