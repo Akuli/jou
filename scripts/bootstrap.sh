@@ -48,7 +48,21 @@ numbered_commits=(
     # The numbering does not start from 0 for historical reasons. Commit 001
     # was just before the original compiler written in C was deleted.
     033_7158693938398b9cb90f6a8acccd08d975120a6e  # release 2026-11-04-1100
-    034_6267288945d0402f4e9016766fddcf76e0eafea6  # <-- "./windows_setup.sh --small" starts from here! release 2026-12-20-1000
+    034_d96cc8079855654e08d69265a3130e23dcc704fb  # release 2026-11-05-1100
+    035_ab49508bdb65f119f9c944dbdbd886cd6d623fee  # release 2026-11-06-1100
+    036_6640b75bffcbe851ce9a2556b03966e18fbaa1c4  # release 2026-11-07-1000
+    037_256f49d53649596d9e9d9f7ce3ce7f6de803a95e  # release 2026-11-08-1100
+    038_220765a93fee927c790fc79b304590e6fa9f1d71  # release 2026-11-09-1200
+    039_2bf8c42cebaef1790d9b436a3b8bd7e758832916  # release 2026-11-10-1200
+    040_8bd47762b082ef6e6e0604b2c29f13de31b51909  # release 2026-11-13-1100
+    041_8901773fd0e914a3056f21effb0dd5b103cafcb4  # release 2026-11-15-1100
+    042_e5a0777dca4f9909aab7d26afd875b6b2b3a4a68  # release 2026-11-21-1200
+    043_49465acf9afc14a402b2d155993d3a80b75e1ee3  # release 2026-11-23-1300
+    044_7f6ac17d5f3dff96cb3e263fa216c34b7e8cb905  # release 2026-11-26-1300
+    045_7bc35a9e5192df7e41082211900e0ba68a03edd3  # release 2026-11-29-1300
+    046_e52436bf863b47ae01d6cac833171a4ec4823ab8  # release 2026-12-03-0300
+    047_925bcca9791d5ba8c26de2ea2ad0339953074d78  # release 2026-12-17-1000
+    048_6267288945d0402f4e9016766fddcf76e0eafea6  # <-- "./windows_setup.sh --small" starts from here! release 2026-12-20-1000
 )
 
 # This should be an item of the above list according to what
