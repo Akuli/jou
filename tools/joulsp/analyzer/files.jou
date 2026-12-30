@@ -96,13 +96,15 @@ def analyzer_default_stat_func(state: AnalyzerState*, path: byte*) -> AnalyzerSt
     if stat(path, &st) == 0:
         return AnalyzerStatResult{ok = True, size = st.st_size, mtime = st.st_mtim_sec * (1_000_000_000 as int64) + st.st_mtim_nsec}
 
-    if WINDOWS:
-        # TODO: don't wrap stuff into stat() so that we can make good error message
-        return AnalyzerStatResult{error = "GetFileAttributesExW() failed"}
-    else:
-        result = AnalyzerStatResult{}
-        snprintf(result.error, sizeof(result.error), "%s", strerror(get_errno()))
-        return result
+    # TODO: tests currently rely on windows behaving weirdly
+#    if WINDOWS:
+#        # TODO: don't wrap stuff into stat() so that we can make good error message
+#        return AnalyzerStatResult{error = "GetFileAttributesExW() failed"}
+#    else:
+
+    result = AnalyzerStatResult{}
+    snprintf(result.error, sizeof(result.error), "%s", strerror(get_errno()))
+    return result
 
 @public
 def analyzer_default_read_func(state: AnalyzerState*, path: byte*, result: AnalyzerReadResult*) -> None:
