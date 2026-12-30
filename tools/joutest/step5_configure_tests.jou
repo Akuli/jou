@@ -385,32 +385,36 @@ def configure_exit_code(test: Test*) -> None:
 
 
 def do_expected_output_transform(test: Test*, toml: TOML*) -> None:
+    # Refactoring note: Below toml.table.len is used only after some toml_get()
+    # succeeds. The TOML might not be a table, but toml_get() always returns
+    # NULL for non-tables.
+
     old = toml_to_string(toml_get(toml, "replace"))
     new = toml_to_string(toml_get(toml, "with"))
-    if old == NULL or new == NULL:
-        fail_in_toml(toml.lineno, "each transform must be a table like {replace = \"...\", with = \"...\"}")
+    if old != NULL and new != NULL and toml.table.len == 2:
+        if old[0] == '\0':
+            fail_in_toml(toml_get(toml, "replace").lineno, "'replace' cannot be empty string")
+        result = List[byte]{}
+        s = test.expected_output
+        while *s != '\0':
+            if starts_with(s, old):
+                s = &s[strlen(old)]
+                result.extend_from_ptr(new, strlen(new))
+            else:
+                result.append(*s++)
+        result.append('\0')
+        free(test.expected_output)
+        test.expected_output = result.ptr
+        return
 
-    if old[0] == '\0':
-        fail_in_toml(toml_get(toml, "replace").lineno, "'replace' cannot be empty string")
+    new = toml_to_string(toml_get(toml, "replace_everything_with"))
+    if new != NULL and toml.table.len == 1:
+        free(test.expected_output)
+        test.expected_output = strdup(new)
+        return
 
-    assert toml.type == TOMLType.Table  # must be, if toml_get() succeeded
-    for kv = toml.table.ptr; kv < toml.table.end(); kv++:
-        if strcmp(kv.key, "replace") != 0 and strcmp(kv.key, "with") != 0:
-            snprintf(big_buffer, sizeof(big_buffer), "unknown key '%s' in transform", kv.key)
-            fail_in_toml(kv.value.lineno, big_buffer)
+    fail_in_toml(toml.lineno, "each transform must be a table like {replace = \"...\", with = \"...\"} or {replace_everything_with = \"...\"}")
 
-    result = List[byte]{}
-    s = test.expected_output
-    while *s != '\0':
-        if starts_with(s, old):
-            s = &s[strlen(old)]
-            result.extend_from_ptr(new, strlen(new))
-        else:
-            result.append(*s++)
-    result.append('\0')
-
-    free(test.expected_output)
-    test.expected_output = result.ptr
 
 def transform_expected_output(test: Test*) -> None:
     toml = test.get_config("expected_output_transforms")
