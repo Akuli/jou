@@ -65,19 +65,18 @@ which means that the compiled executable will be bigger.
 Also, it probably won't be noticeably faster with `@inline`.
 
 For example, if you do game programming,
-you might have a function that adds two 3D vectors, represented as `float[3]` arrays
-(or perhaps with [a class](classes.md)):
+you might have a function that calculates the dot product of two 3D vectors,
+represented as `float[3]` arrays (or perhaps with [a class](classes.md)):
 
 ```python
 import "stdlib/io.jou"
 
 @inline
-def vec3_add(a: float[3], b: float[3]) -> float[3]:
-    return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+def vec3_dot(a: float[3], b: float[3]) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 def main() -> int:
-    added = vec3_add([1, 2, 3], [4, 5, 6])
-    printf("%.2f %.2f %.2f\n", added[0], added[1], added[2])  # Output: 5.00 7.00 9.00
+    printf("%.2f\n", vec3_dot([1, 2, 3], [4, 5, 6]))  # Output: 32.00
     return 0
 ```
 

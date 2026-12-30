@@ -351,15 +351,15 @@ def build_llvm_cast(
     assert False
 
 
-def hash_type(h: Hasher*, type: Type*) -> None:
+def hash_type(hash: Hasher*, type: Type*) -> None:
     assert type != NULL
 
-    h.add_string("type")
-    h.add_int(type.kind as int)
+    hash.add_string("type")
+    hash.add_int(type.kind as int)
     match type.kind:
         case TypeKind.Array:
-            h.add_int64(type.array.count)
-            hash_type(h, type.array.item_type)
+            hash.add_int64(type.array.count)
+            hash_type(hash, type.array.item_type)
         case (
             # Treat all pointers the same, since they are the same LLVM type.
             TypeKind.Pointer
@@ -372,12 +372,12 @@ def hash_type(h: Hasher*, type: Type*) -> None:
         ):
             pass
         case TypeKind.FloatingPoint | TypeKind.SignedInteger | TypeKind.UnsignedInteger:
-            h.add_int(type.size_in_bits)
+            hash.add_int(type.size_in_bits)
         case TypeKind.Class:
             # Ignore methods, because only the fields affect the LLVM type.
             for f = type.classdata.fields.ptr; f < type.classdata.fields.end(); f++:
-                hash_type(h, f.type)
-                h.add_int(f.union_id)
+                hash_type(hash, f.type)
+                hash.add_int(f.union_id)
 
 
 def hash_signature(hash: Hasher*, sig: Signature*) -> None:
@@ -573,20 +573,6 @@ class Builder:
         if inlining_signature == NULL:
             self.uvg_location = location
 
-    # Hashes and returns a unique ID number that represents a value in code.
-    # Also hashes the type, because a changed type may be enough to need a recompile.
-    #
-    # TODO(refactor): I hate this function, delete it. Instead:
-    #   - Prefer hash_new_id() directly
-    #   - Hash the type only when needed
-    def hash_new_value(self, builder: Builder*, t: Type*) -> int64:
-        assert builder == self  # TODO(refactor): this is super dumb, clean up!!!
-        if t == NULL:
-            builder.hash.add_string("no type")
-        else:
-            hash_type(&builder.hash, t)
-        return self.hash_new_id()
-
     # Allocates enough stack space in the function to hold a value of given type.
     # Returns a pointer to the stack space.
     # If allocated stack memory is not a local variable, varname must be NULL.
@@ -700,7 +686,7 @@ class Builder:
             self.hash.add_int(field.union_id)
             # Do not hash field name, renaming fields should not cause recompiling
             # TODO: That is different once we implement debug info.
-            result.hvalue = self.hash_new_value(self, field.type.pointer_type())
+            result.hvalue = self.hash_new_id()
 
             result.lvalue = LLVMBuildStructGEP2(
                 self.llvm_builder,

@@ -641,7 +641,7 @@ do an infinite loop or stop the whole program.
 
 One use case for `noreturn` is error handling functions that stop the program.
 For example, consider the following code.
-It gives a compiler warning on the `if f == NULL` line:
+It gives a compiler error on the `if f == NULL` line:
 
 ```python
 import "stdlib/io.jou"
@@ -653,15 +653,15 @@ def fail(message: byte*) -> None:
 
 def main() -> int:
     f = fopen("thingy.txt", "r")
-    if f == NULL:  # Warning: function 'main' doesn't seem to return a value in all cases
-        fail("cannot open file")  # Output: Well, it seems like we cannot open file :(
+    if f == NULL:  # Error: function 'main' doesn't return a value in all cases
+        fail("cannot open file")
     else:
         fclose(f)
         return 0
 ```
 
 If you change the return type of `fail()` from `-> None` to `-> noreturn`,
-the warning goes away,
+the error goes away,
 because then the compiler knows that it doesn't need to worry about what happens after calling `fail()`.
 
 **See also:** [None](#none), [return](#return), [declare](#declare), [def](#def)

@@ -10,22 +10,66 @@
 
 set -e -o pipefail
 
-# Add the latest commit on main branch to the end of the list if this script
-# produces a compiler that is too old. This means that whatever the script is
-# currently producing will be used to compile the commit you add.
+# Adding commits to this list
+# ***************************
 #
-# The numbering does not start from 0 for historical reasons. Commit 001 was
-# just before the original compiler written in C was deleted.
+# Add the commit hash of the latest release to the end of the list if
+# jou_bootstrap doesn't support some feature that you want to use in the Jou
+# compiler or other things that are compiled with jou_bootstrap.
+#
+# Comment the release number (also known as Git tag) next to the commit hash.
+#
+#
+# Removing commits from this list
+# *******************************
+#
+# Over time, as the list grows, bootstrapping becomes slower.
+#
+# Usually you want to delete the first commit (or the first few commits) from
+# this list, not the last commit.
+#
+# Before deleting a commit, make sure that bootstrap_transpiler_numbered_commit
+# and windows_setup.sh don't use it.
+#
+# How to change windows_setup.sh to use a newer commit:
+#
+#   1.  Replace the hard-coded Jou version and commit hash everywhere in
+#       windows_setup.sh, including in the download URL.
+#
+#   2.  Update the hard-coded SHA-256 hash in windows_setup.sh by downloading
+#       and hashing the file locally. Use e.g. `curl -L ... | sha256sum`,
+#       because GitHub serves the file through a HTTP redirect. If you're not
+#       on Windows, don't try to run the script to test it. The CI takes care
+#       of that.
+#
+#   3.  Update the comment with "<--" that shows which version windows_setup.sh
+#       is using.
 numbered_commits=(
-    030_bb3dc7d925fa28ce405fda5a4fc3c428f6f7c2b1  # <--- "./windows_setup.sh --small" starts from here! (release 2026-03-16-0500)
-    031_03b1e1e19d97777ff3e06deebd090d8618eb4287  # needed on 32-bit systems (contains fix of #1127)
-    032_e0eeac1528ac6beada7cc0d3061b2b7e9ba9e6a6  # release 2026-05-30-2200
+    # The numbering does not start from 0 for historical reasons. Commit 001
+    # was just before the original compiler written in C was deleted.
     033_7158693938398b9cb90f6a8acccd08d975120a6e  # release 2026-11-04-1100
+    034_6267288945d0402f4e9016766fddcf76e0eafea6  # <-- "./windows_setup.sh --small" starts from here! release 2026-12-20-1000
 )
 
 # This should be an item of the above list according to what
-# bootstrap_transpiler.py supports.
-bootstrap_transpiler_numbered_commit=030_bb3dc7d925fa28ce405fda5a4fc3c428f6f7c2b1
+# scripts/bootstrap_transpiler.py supports.
+#
+# Updating this:
+#
+#   1.  Before you begin, compute a hash (e.g. SHA-256) of `jou_bootstrap`.
+#
+#   2.  Change this to point at the next commit in numbered_commits. Experience
+#       has shown that it's a very good idea to go one commit at a time! If you
+#       don't, the bootstrapping can fail for multiple reasons, and it's easy
+#       enough to get confused with just one reason for failure.
+#
+#   3.  Delete tmp/bootstrap_cache and `jou_bootstrap`. Run `make`. Fix any
+#       errors you get until `make` succeeds.
+#
+#   4.  Verify that the hash of `jou_bootstrap` didn't change. This means that
+#       there's no need to test anything, because the bootstrapping still
+#       produces the exactly same binary.
+bootstrap_transpiler_numbered_commit=033_7158693938398b9cb90f6a8acccd08d975120a6e
 
 if [[ "${OS:=$(uname)}" =~ Windows ]]; then
     source activate
@@ -35,6 +79,7 @@ else
 fi
 
 CYAN="\x1b[36m"
+YELLOW="\x1b[33m"
 RED="\x1b[31m"
 RESET="\x1b[0m"
 
@@ -112,7 +157,7 @@ function transpile_with_python_and_compile() {
         echo "Converting Jou code to C..."
         local n
         n=$(getconf _NPROCESSORS_ONLN)
-        "$python" ../../../bootstrap_transpiler.py --split $n compiler/main.jou > compiler.c
+        "$python" ../../../scripts/bootstrap_transpiler.py --split $n compiler/main.jou > compiler.c
 
         echo "Compiling C code... ($n parallel processes)"
         local i
@@ -240,6 +285,7 @@ while true; do
         break
     fi
 
+    echo -ne "${YELLOW}[$((i+1))/$(( ${#numbered_commits[@]} - 1))]${RESET} "
     compile_next_jou_compiler $previous_numbered_commit $numbered_commit
 done
 

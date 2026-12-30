@@ -1,4 +1,4 @@
-This file explains how to develop the Jou compiler.
+This file explains how to develop Jou.
 
 
 ## Setup
@@ -144,6 +144,26 @@ For more information about joutest, you can look at [joutest's documentation](do
 Sometimes it is useful to look at `.github/workflows/` to see how the CI runs tests.
 
 
+## AI
+
+If your pull request includes AI-generated code or documentation,
+please mention it briefly in the pull request description.
+
+
+## Documentation
+
+Usually you should **not** make a pull request that adds more than a couple lines of documentation.
+If you want something to be documented, just ask me to document it by e.g. creating an issue.
+The reason is that I'm picky about documentation.
+It should be readable for people new to low-level programming,
+it should be concise,
+it should lead by example,
+important things should go first,
+and so on.
+
+That said, I appreciate small documentation fixes and updates :)
+
+
 ## Releases
 
 Using Jou on Linux is easy,
@@ -161,9 +181,9 @@ These pull requests should be marked with the `skip-release` label in GitHub.
 No new release is made if there are no new commits or they all have the `skip-release` label.
 
 Some parts of the build are done in `.github/workflows/windows.yml`,
-and the rest is in `release.sh` (invoked from `.github/workflows/release.yml`).
+and the rest is in `scripts/release.sh` (invoked from `.github/workflows/release.yml`).
 The difference is that `windows.yml` builds and tests the Windows zip file,
-and `release.sh` creates a GitHub release for it.
+and `scripts/release.sh` creates a GitHub release for it.
 
 There is also `jou --update`.
 On Windows it runs a PowerShell script that downloads and installs the latest release from GitHub Actions.

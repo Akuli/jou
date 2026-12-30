@@ -1,0 +1,37 @@
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "stdlib/mem.jou"
+import "../utils.jou"
+
+global input = embed_text_file("sampleinput.txt")
+
+
+def main() -> int:
+    p = &input[0]
+
+    seed = take_line(&p)
+    assert starts_with(seed, "Seed: ")
+    seed = &seed[6]
+
+    pw_start_string = take_line(&p)
+    assert starts_with(pw_start_string, "Password start: ")
+    pw_start = atoi(&pw_start_string[16]) - 1  # AoC uses 1-based indexing
+
+    pw_len_string = take_line(&p)
+    assert starts_with(pw_len_string, "Password length: ")
+    pw_len = atoi(&pw_len_string[17])
+
+    buf: byte[2000]
+    memset(buf, 0, sizeof(buf))
+    snprintf(buf, sizeof(buf), "%s", seed)
+
+    for i = 0; strlen(buf) < pw_start + pw_len; i++:
+        assert i < sizeof(buf)
+        assert strlen(buf) > 2*i
+        assert strlen(buf) + (i+1) < sizeof(buf)
+        for p = &buf[2*i]; p >= &buf[i]; p--:
+            buf[strlen(buf)] = *p
+
+    printf("%.*s\n", pw_len, &buf[pw_start])  # Output: dceacbed
+    return 0

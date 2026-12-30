@@ -300,12 +300,12 @@ It can compile itself.
 However, this doesn't help you much if you have nothing that can compile Jou code.
 
 To solve this problem, there are two scripts:
-- [`bootstrap_transpiler.py`](./bootstrap_transpiler.py) is a Python script that converts Jou code to C code.
+- [`scripts/bootstrap_transpiler.py`](./scripts/bootstrap_transpiler.py) is a Python script that converts Jou code to C code.
     It is not intended to be used for anything other than this.
     For example, it doesn't support all features of the Jou language,
     and when it doesn't support something, it usually fails with an unhelpful error message.
-- [`bootstrap.sh`](./bootstrap.sh) takes old versions of the Jou compiler from Git history,
-    starting with a commit that is compatible with `./bootstrap_transpiler.py`.
+- [`scripts/bootstrap.sh`](./scripts/bootstrap.sh) takes old versions of the Jou compiler from Git history,
+    starting with a commit that is compatible with `scripts/bootstrap_transpiler.py`.
     It then uses the previous Jou compiler to compile the next version of the Jou compiler
     until it gets a Jou compiler that supports the latest Jou syntax.
 
@@ -319,7 +319,7 @@ You might be wondering why `bootstrap_transpiler.py` does not directly support t
 The main reason is that it would break frequently when working on the Jou compiler,
 and when it breaks, it produces horribly bad error messages.
 This is by design: its only purpose is to compile the subset of Jou used in a specific compiler version.
-Instead, it is usually better to add a new commit to the end of the list in [`bootstrap.sh`](./bootstrap.sh).
+Instead, it is usually better to add a new commit to the end of the list in [`bootstrap.sh`](./scripts/bootstrap.sh).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for some more details
 if you want to learn more about the Jou compiler or develop it.
@@ -357,6 +357,17 @@ autoindent_regexes = {dedent = 'return( .+)?|break|pass|continue', indent = '.*:
 To apply this configuration, copy/paste it to end of Porcupine's `filetypes.toml`
 (menubar at top --> *Settings* --> *Config Files* --> *Edit filetypes.toml*).
 
+If you also want to use the `joulsp` language server (experimental, not recommended yet),
+add this too:
+
+```toml
+[Jou.langserver]
+command = "/home/akuli/jou/joulsp"  # replace with full path to joulsp (joulsp.exe on Windows)
+# Some debugging flags:
+#command = "/home/akuli/jou/joulsp -v --record /home/akuli/jou/joulsp-record.bin"
+language_id = "jou"
+```
+
 </details>
 
 <details><summary>Helix</summary>
@@ -377,3 +388,5 @@ language-id = "python"  # needed for helix to find runtime/queries/python/*.scm 
 ```
 
 </details>
+
+I am currently developing a langserver for Jou, but it's not usable yet.

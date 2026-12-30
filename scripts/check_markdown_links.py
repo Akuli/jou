@@ -11,7 +11,7 @@ from http.client import responses as status_code_names
 from pathlib import Path
 from datetime import datetime, timedelta
 
-PROJECT_ROOT = Path(__file__).absolute().parent
+PROJECT_ROOT = Path(__file__).absolute().parent.parent
 assert (PROJECT_ROOT / "README.md").is_file()
 os.chdir(PROJECT_ROOT)
 
@@ -44,7 +44,7 @@ def check_https_link(url):
 
     # Give website owners some sort of idea why we are doing these requests.
     headers = {
-        "User-Agent": "check-markdown-links.py/1.0 (+https://github.com/Akuli/jou)"
+        "User-Agent": "check_markdown_links.py/1.0 (+https://github.com/Akuli/jou)"
     }
 
     try:

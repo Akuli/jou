@@ -1,4 +1,5 @@
 import "stdlib/assert.jou"
+import "stdlib/io.jou"
 import "stdlib/mem.jou"
 
 
@@ -6,38 +7,52 @@ import "stdlib/mem.jou"
 def bigint(value: int64) -> BigInt:
     # assumes little-endian CPU
     result = BigInt{}
-    assert sizeof(value) < sizeof(result.data)
-
     if value < 0:
         memset(&result.data, 0xff, sizeof(result.data))
-    memcpy(&result.data, &value, sizeof(value))
+    result.sdata64[0] = value
     return result
+
+
+# I wrote a script that ensured this works with all uint16 values. I trust that
+# the math will continue to work when going 64-bit.
+@inline
+def add_uint64_with_overflow_check(x: uint64, y: uint64, overflow: bool*) -> uint64:
+    value = x + y
+    if value < x:
+        *overflow = True
+    return value
 
 
 @public
 class BigInt:
-    data: byte[48]  # little endian, last byte includes sign bit
+    union:
+        data: byte[48]  # little endian, last byte includes sign bit
+        sdata64: int64[6]
+        udata64: uint64[6]
 
     @public
     def to_int64(self: BigInt) -> int64:
         # assume that value fits into int64
         # also assume little-endian
-        result: int64
-        memcpy(&result, &self.data, sizeof(result))
-        return result
+        return self.sdata64[0]
 
     @public
     def add(self: BigInt, other: BigInt) -> BigInt:
         result = bigint(0)
         carry_bit = 0
 
-        for i = 0; i < sizeof(self.data); i++:
-            result_byte = (self.data[i] as int) + (other.data[i] as int) + carry_bit
-            if result_byte >= 256:
-                carry_bit = 1
-            else:
-                carry_bit = 0
-            result.data[i] = result_byte as byte
+        for i = 0; i < array_count(self.udata64); i++:
+            new_carry = False
+            result.udata64[i] = add_uint64_with_overflow_check(
+                add_uint64_with_overflow_check(
+                    self.udata64[i],
+                    other.udata64[i],
+                    &new_carry,
+                ),
+                carry_bit as uint64,
+                &new_carry,
+            )
+            carry_bit = new_carry as int
 
         return result
 
@@ -46,8 +61,8 @@ class BigInt:
     def neg(self: BigInt) -> BigInt:
         # Flipping all bits (~x) is almost same as negating the value.
         # For example, -7 is f9ffffff... and ~7 is f8ffffff...
-        for i = 0; i < sizeof(self.data); i++:
-            self.data[i] = (0xff as byte) - self.data[i]
+        for i = 0; i < array_count(self.udata64); i++:
+            self.udata64[i] = ~self.udata64[i]
         return self.add(bigint(1))
 
     # x-y
@@ -189,17 +204,6 @@ class BigInt:
 
         return [quotient, remainder]
 
-        # Tests:
-        #
-        #    for x = -100; x <= 100; x++:
-        #        for y = -100; y <= 100; y++:
-        #            if y != 0:
-        #                result = bigint(x).divmod(bigint(y))
-        #                assert x == (x//y)*y + (x%y)
-        #                assert x == result[0].to_int64()*y + result[1].to_int64()
-        #                assert result[0].to_int64() == x // y
-        #                assert result[1].to_int64() == x % y
-
     # self // y
     @public
     def div(self: BigInt, other: BigInt) -> BigInt:
@@ -213,3 +217,19 @@ class BigInt:
         pair = self.divmod(other)
         assert pair[1].is_zero()
         return pair[0]
+
+
+# Tests for divmod() because it's extra tricky to get right
+def main() -> int:
+    for x = -50; x <= 50; x++:
+        fflush(get_stdout())
+        for y = -50; y <= 50; y++:
+            if y != 0:
+                result = bigint(x).divmod(bigint(y))
+                assert x == (x//y)*y + (x%y)
+                assert x == result[0].to_int64()*y + result[1].to_int64()
+                assert result[0].to_int64() == x // y
+                assert result[1].to_int64() == x % y
+
+    puts("ok")  # Output: ok
+    return 0

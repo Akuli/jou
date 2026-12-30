@@ -185,6 +185,7 @@ def spawn_test(test: Test*) -> RunState:
     # We give each state an OVERLAPPED so that we don't need to check for NULL
     state.output_overlapped = calloc(1, sizeof(*state.output_overlapped))
     assert state.output_overlapped != NULL
+    state.output_overlapped.hEvent = INVALID_HANDLE_VALUE
 
     if test.start_error == 0 and test.uses_output_capturing:
         state.output_overlapped.hEvent = CreateEventA(NULL, True as int, False as int, NULL)

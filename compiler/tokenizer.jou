@@ -116,15 +116,6 @@ def is_keyword(word: byte*) -> bool:
         case _:
             return False
 
-def hexdigit_value(c: byte) -> int:
-    if 'A' <= c and c <= 'F':
-        return 10 + (c - 'A')
-    if 'a' <= c and c <= 'f':
-        return 10 + (c - 'a')
-    if '0' <= c and c <= '9':
-        return c - '0'
-    return -1
-
 def parse_integer(string: byte*, location: Location) -> uint64:
     if starts_with(string, "0b"):
         base = 2
@@ -148,6 +139,7 @@ def parse_integer(string: byte*, location: Location) -> uint64:
         strlen(digits) == 0
         or digits[0] == '_'
         or digits[strlen(digits) - 1] == '_'
+        or strstr(digits, "__") != NULL
         or strspn(digits, valid_digits) != strlen(digits)
     ):
         message: byte*
@@ -185,30 +177,47 @@ def parse_integer(string: byte*, location: Location) -> uint64:
 
 
 def is_valid_double(str: byte*) -> bool:
-    # See doc/syntax-spec.md
-    e = strstr(str, "e")
-    if e == NULL:
-        # One or more digits, then '.', then one or more digits
-        n1 = strspn(str, "0123456789")
-        if str[n1] != '.':
+    # See also:
+    #   doc/syntax-spec.md
+    #   doc/compiler_internals/images/double-state-machine.png
+    #
+    # This is a state machine, because if you have worked with state machines
+    # before, this is actually more readable than other ways to do it.
+    transition_table = [
+        # [digit, dot, e, -]
+        [0, 0, 0, 0],   # state 0 = error
+        [2, 0, 0, 0],   # state 1 = initial
+        [2, 3, 5, 0],   # state 2 = got one or more digits and nothing else
+        [4, 0, 0, 0],   # state 3 = got dot
+        [4, 0, 5, 0],   # state 4 = got one or more digits after dot
+        [7, 0, 0, 6],   # state 5 = got e
+        [7, 0, 0, 0],   # state 6 = got e-
+        [7, 0, 0, 0],   # state 7 = got one or more digits after e or e-
+    ]
+
+    state = 1
+    for s = str; *s != '\0'; s++:
+        match *s:
+            case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9':
+                state = transition_table[state][0]
+            case '.':
+                state = transition_table[state][1]
+            case 'e':
+                state = transition_table[state][2]
+            case '-':
+                state = transition_table[state][3]
+            case '_':
+                pass  # checked below
+            case _:
+                return False
+
+    # Every underscore must be between two digits. For example, 1_2.3_4 is valid,
+    # but 1._2, 1_.2, 1.2_ and 1.2__3 are not. Python does this too.
+    for s = str; *s != '\0'; s++:
+        if *s == '_' and (s == str or not is_ascii_digit(s[-1]) or not is_ascii_digit(s[1])):
             return False
-        n2 = strspn(&str[n1 + 1], "0123456789")
-        return n1 > 0 and n2 > 0 and n1 + 1 + n2 == strlen(str)
-    else:
-        # First anything accepted above or just one or more digits
-        n1 = strspn(str, "0123456789")
-        if &str[n1] != e:
-            if str[n1] != '.':
-                return False
-            n2 = strspn(&str[n1 + 1], "0123456789")
-            if n1 == 0 or n2 == 0 or &str[n1 + 1 + n2] != e:
-                return False
-        # Then e, then possibly minus, then one or more digits
-        p = e
-        p++
-        if *p == '-':
-            p++
-        return *p != '\0' and strspn(p, "0123456789") == strlen(p)
+
+    return state == 4 or state == 7
 
 
 def flip_paren(c: byte) -> byte:

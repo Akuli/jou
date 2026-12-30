@@ -10,6 +10,7 @@
 import "stdlib/ascii.jou"
 import "stdlib/assert.jou"
 import "stdlib/intnative.jou"
+import "stdlib/limits.jou"
 import "stdlib/list.jou"
 import "stdlib/math.jou"
 import "stdlib/mem.jou"
@@ -217,7 +218,7 @@ class JSONBuilder:
     # Return value must be free()'d
     @public
     def finish(self) -> byte*:
-        assert self.depth == 0  # If this fails, you forgot to call end()
+        assert self.depth == 0  # If this fails, you forgot to call end_array() or end_object()
         self.output.append('\0')
         return self.output.ptr
 
@@ -507,22 +508,138 @@ def json_to_double(s: byte*) -> double:
 
     return atof(s)
 
+@public
+def json_to_int(json: byte*, fallback: int) -> int:
+    result = json_to_int64(json, fallback)
+    if result < INT32_MIN or result > INT32_MAX:
+        return fallback
+    return result as int
+
+@public
+def json_to_int64(json: byte*, fallback: int64) -> int64:
+    if json == NULL:
+        return fallback
+
+    while is_json_whitespace(*json):
+        json++
+
+    if *json == '-':
+        abs_value = json_to_uint64(&json[1], UINT64_MAX)
+        if abs_value <= INT64_MAX:
+            return -(abs_value as int64)
+        if abs_value - 1 == INT64_MAX:
+            return INT64_MIN
+        return fallback
+    else:
+        result = json_to_uint64(json, UINT64_MAX)
+        if result > INT64_MAX:
+            return fallback
+        return result as int64
+
+@public
+def json_to_uint64(json: byte*, fallback: uint64) -> uint64:
+    if json == NULL:
+        return fallback
+    while is_json_whitespace(*json):
+        json++
+
+    # Check for JSON zeros such as -0 or -0.0e5, but not -Infinity
+    must_be_zero = *json == '-'
+    if must_be_zero:
+        json++
+    is_zero = *json == '0' and strspn(json, "0.") == strspn(json, "0123456789.")
+    if must_be_zero and not is_zero:
+        return fallback
+    if is_zero:
+        return 0
+
+    if not is_ascii_digit(*json):
+        # not a JSON number
+        return fallback
+
+    len = strspn(json, "0123456789.")
+    if len > 10000:
+        # let's not worry about integer overflows
+        return fallback
+
+    exponent = 0
+    if json[len] == 'E' or json[len] == 'e':
+        e_json = &json[len + 1]
+        sign = -1 if *e_json == '-' else 1
+        if *e_json == '+' or *e_json == '-':
+            e_json++
+        while *e_json == '0':
+            e_json++
+        for i = 0; i < 8 and is_ascii_digit(*e_json); i++:
+            exponent = 10*exponent + (*e_json++ - '0')
+        if is_ascii_digit(*e_json):
+            # someone is trying to troll
+            return fallback
+        exponent *= sign
+
+    # Count how many significant digits and trailing zeros we have
+    ndigits = 0
+    trailing_zeros = 0
+    got_dot = False
+    for i = 0; i < len; i++:
+        if json[i] == '.':
+            got_dot = True
+        else:
+            if got_dot:
+                # Every digit after '.' basically makes the number 10 times smaller.
+                # For example, 12.3 is 10 times smaller than 123.
+                exponent--
+            ndigits++
+            if json[i] == '0':
+                trailing_zeros++
+            else:
+                trailing_zeros = 0
+
+    # dont need them trailing zeros
+    ndigits -= trailing_zeros
+    exponent += trailing_zeros
+
+    # We should be looking at a positive number
+    assert ndigits > 0
+
+    # 10^20 doesn't fit in uint64, any positive-integer multiple of it doesn't either
+    if exponent < 0 or exponent >= 20:
+        return fallback
+
+    result: uint64 = 0
+    for i = 0; ndigits > 0; i++:
+        assert i < len
+        if json[i] != '.':
+            ndigits--
+            old_result = result
+            result *= 10
+            if result // (10 as uint64) != old_result:  # TODO(Jou): cast needed because https://github.com/Akuli/jou/issues/1214
+                return fallback  # uint64 overflow
+            old_result = result
+            result += json[i] - '0'
+            if result < old_result:
+                return fallback  # uint64 overflow
+
+    assert result != 0
+
+    while exponent --> 0:
+        old_result = result
+        result *= 10
+        if result // (10 as uint64) != old_result:  # TODO(Jou): cast needed because https://github.com/Akuli/jou/issues/1214
+            return fallback  # uint64 overflow
+
+    return result
+
 
 # This is for the \u syntax inside strings.
 def read_4_hex_digits(s: byte*) -> int:
     result = 0
 
     for i = 0; i < 4; i++:
-        c = s[i]
-        result <<= 4
-        if '0' <= c and c <= '9':
-            result |= c - '0'
-        elif 'A' <= c and c <= 'F':
-            result |= 10 + (c - 'A')
-        elif 'a' <= c and c <= 'f':
-            result |= 10 + (c - 'a')
-        else:
+        digit_value = hexdigit_value(s[i])
+        if digit_value == -1:
             return -1
+        result = (result << 4) | digit_value
 
     return result
 
@@ -617,7 +734,7 @@ def parse_string(s: byte*, ctx: StringParsingContext*) -> byte*:
                                 return NULL
                             s = &s[4]
 
-                            if 0xDC00 <= u2 and u2 <= 0xDCFF:
+                            if 0xDC00 <= u2 and u2 <= 0xDFFF:
                                 # Surrogate pair is valid. Let's combine it
                                 # into a UTF-8 character.
                                 codepoint = ((u1 - 0xD800) << 10) | (u2 - 0xDC00)

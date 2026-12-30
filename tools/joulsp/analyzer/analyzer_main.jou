@@ -1,0 +1,46 @@
+import "stdlib/list.jou"
+import "stdlib/intnative.jou"
+import "stdlib/assert.jou"
+
+import "../allocator.jou"
+import "./analyzer_state.jou"
+import "./parser.jou"
+import "./diagnostics.jou"
+
+
+@public
+def analyze(state: AnalyzerState*) -> None:
+    state.analyze_allocator.reset(0)
+
+    for fp = state.files.ptr; fp < state.files.end(); fp++:
+        (*fp).diagnostics = Slice[Diagnostic]{}
+
+    for fp = state.files.ptr; fp < state.files.end(); fp++:
+        file: AnalyzerFile* = *fp
+        if not file.is_jou_file:
+            continue
+
+        # TODO: not quite right
+        # TODO: why not quite right? current me doesn't understand past me.
+        if not file.is_open_in_editor:
+            continue
+
+        assert file.content != NULL
+
+        dc = DiagnosticsCollector{
+            allocator = &state.analyze_allocator,
+            out = &file.diagnostics,
+            file_content_start = file.content,
+        }
+
+        # TODO: don't parse every jou file every time
+        ast = parse(
+            Slice[byte]{ptr = file.content, len = file.size as intnative},
+            &dc,
+            &state.analyze_allocator,
+        )
+
+#        fprintf(get_stderr(), "--- AST for %s ---\n", file.path)
+#        ast.print(0)
+#        fprintf(get_stderr(), "\n")
+#        fflush(get_stderr())

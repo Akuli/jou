@@ -62,7 +62,7 @@ def main() -> int:
 Here `assert False` aborts the execution of the program
 with an error message that contains the file name and line number.
 This is useful when some part of the code should never run.
-Here, if you leave it out, you will get a compiler warning,
+Here, if you leave it out, you will get a compiler error,
 because then the `calculate()` function doesn't return a value in all cases.
 
 Now, suppose you need to add a division feature to the calculator.

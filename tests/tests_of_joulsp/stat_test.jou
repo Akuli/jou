@@ -1,0 +1,73 @@
+import "stdlib/io.jou"
+import "stdlib/fs.jou"
+import "stdlib/assert.jou"
+import "../../tools/joulsp/analyzer/stat.jou"
+
+if not WINDOWS:
+    import "stdlib/str.jou"
+    import "stdlib/process.jou"
+
+declare usleep(useconds: uint32) -> int
+
+def mtime_ns(path: byte*) -> int64:
+    st: Stat = Stat{}
+    ret = stat(path, &st)
+    assert ret == 0
+    return st.st_mtim_sec * 1_000_000_000 + st.st_mtim_nsec
+
+def size(path: byte*) -> int64:
+    st: Stat = Stat{}
+    ret = stat(path, &st)
+    assert ret == 0
+    return st.st_size
+
+def main() -> int:
+    mkdir("tmp", 0o777)
+    mkdir("tmp/tests", 0o777)
+    path = "tmp/tests/joulsp_stat_test.txt"
+
+    # create fresh file
+    unlink(path)
+    f = fopen(path, "wb")
+    assert f != NULL
+    fprintf(f, "hello")
+    fclose(f)
+    initial = mtime_ns(path)
+
+    printf("size = %lld\n", size(path))  # Output: size = 5
+
+    usleep(1_000_000)
+    puts("same" if mtime_ns(path) == initial else "different")  # Output: same
+
+    # change ctime to make sure we're not getting it instead of mtime
+    if not WINDOWS:
+        command: byte[1000]
+        sprintf(command, "chmod +x %s", path)
+        system(command)  # changes ctime
+    puts("same" if mtime_ns(path) == initial else "different")  # Output: same
+
+    # change atime to make sure we're not getting it instead of mtime
+    f = fopen(path, "rb")
+    assert f != NULL
+    fgetc(f)  # not sure if this needed
+    fclose(f)
+    puts("same" if mtime_ns(path) == initial else "different")  # Output: same
+
+    # when content changes, mtime should change
+    f = fopen(path, "ab")
+    assert f != NULL
+    fputc('j', f)
+    fclose(f)
+    puts("same" if mtime_ns(path) == initial else "different")  # Output: different
+
+    seconds = (mtime_ns(path) - initial) * 1e-9
+
+    # In my experience, Windows can be surprisingly slow with tests like this.
+    # Let's allow some extra slowness here.
+    if 0.95 < seconds and seconds < 1.5:
+        # Output: close enough to 1 second
+        printf("close enough to 1 second\n")
+    else:
+        printf("%f seconds\n", seconds)
+
+    return 0

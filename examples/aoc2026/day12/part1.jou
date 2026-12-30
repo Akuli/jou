@@ -1,0 +1,249 @@
+import "stdlib/math.jou"
+import "stdlib/sort.jou"
+import "stdlib/assert.jou"
+import "stdlib/io.jou"
+import "stdlib/str.jou"
+import "stdlib/list.jou"
+import "stdlib/ascii.jou"
+import "stdlib/mem.jou"
+import "../utils.jou"
+
+
+global input = embed_text_file("sampleinput.txt")
+
+global the_size: int = -1
+const MAX_SIZE: int = 19  # the size in my actual input
+
+
+class Edge:
+    # Edges should be symmetrical: if there's edge from A to B, there's also edge B to A.
+    node1: int64[2]
+    node2: int64[2]
+    weight: int64
+
+    def print(self) -> None:
+        printf("[%lld,%lld] --> [%lld,%lld] weight=%lld\n", self.node1[0], self.node1[1], self.node2[0], self.node2[1], self.weight)
+
+
+def eq(a: int64[2], b: int64[2]) -> bool:
+    return a[0] == b[0] and a[1] == b[1]
+
+def find3(triples: int64[3]*, ntriples: int, first2: int64[2]) -> int64*:
+    for t = &triples[0]; t < &triples[ntriples]; t++:
+        if (*t)[0] == first2[0] and (*t)[1] == first2[1]:
+            return &(*t)[2]
+    return NULL
+
+def compare_points(a: int64[2]*, b: int64[2]*) -> int:
+    return memcmp(a, b, sizeof(*a))
+
+
+class Graph:
+    size: int64  # side length of containing square
+    edges: List[Edge]
+
+    def add_simple_edge(self, a: int64[2], b: int64[2]) -> None:
+        dist = llabs(a[0] - b[0]) + llabs(a[1] - b[1])
+        self.edges.append(Edge{node1 = a, node2 = b, weight = dist})
+        self.edges.append(Edge{node1 = b, node2 = a, weight = dist})
+
+    @public  # silence unused method warning
+    def print(self) -> None:
+        printf("Graph of size %lld:\n", self.size)
+        for e = self.edges.ptr; e < self.edges.end(); e++:
+            e.print()
+        printf("\n")
+
+    def iter_edges_by_node1(self, node1: int64[2], e: Edge**) -> bool:
+        if *e == NULL:
+            *e = self.edges.ptr
+        else:
+            ++*e
+
+        for ; *e < self.edges.end(); ++*e:
+            if eq((*e).node1, node1):
+                return True
+        return False
+
+    def distance(self, source: int64[2], target: int64[2]) -> int64:
+        # Dijkstra's algorithm
+
+        distances: int64[3][1000]  # Could be hash map, but fast enough without
+        ndistances = 0
+
+        todo: int64[2][100]
+        ntodo = 0
+
+        distances[ndistances++] = [source[0], source[1], 0]
+        todo[ntodo++] = source
+
+        while ntodo > 0:
+            node = todo[--ntodo]
+            dist = *find3(distances, ndistances, node)
+
+            if eq(node, target):
+                return dist
+
+            e: Edge* = NULL
+            while self.iter_edges_by_node1(node, &e):
+                found = find3(distances, ndistances, e.node2)
+                if found == NULL:
+                    # Add new edge to reach the neighbor. Visit it soon to
+                    # discover paths through it.
+                    assert ndistances < array_count(distances)
+                    distances[ndistances++] = [e.node2[0], e.node2[1], dist + e.weight]
+                    assert ntodo < array_count(todo)
+                    todo[ntodo++] = e.node2
+                elif dist + e.weight < *found:
+                    # Update existing edge to reach node2 faster. Revisit soon to
+                    # improve existing paths.
+                    *found = dist + e.weight
+                    assert ntodo < array_count(todo)
+                    todo[ntodo++] = e.node2
+
+        return -1
+
+    # Removes edges in the middle, preserves distances along the perimeter of containing square
+    def simplify(self) -> Graph:
+        assert self.size > 0
+        assert self.size >= the_size
+
+        # Find perimeter points
+        points: int64[2][100]
+        npoints = 0
+        for e = self.edges.ptr; e < self.edges.end(); e++:
+            if e.node1[0] == 0 or e.node1[0] == self.size-1 or e.node1[1] == 0 or e.node1[1] == self.size-1:
+                assert npoints < array_count(points)
+                points[npoints++] = e.node1
+
+        # Get rid of duplicates
+        Sorter[int64[2]]{}.sort(points, npoints, compare_points)
+        old_npoints = npoints
+        npoints = 0
+        for p = &points[0]; p < &points[old_npoints]; p++:
+            if p == &points[0] or not eq(p[-1], *p):
+                points[npoints++] = *p
+
+        result = Graph{size = self.size}
+        for i = 0; i < npoints; i++:
+            for k = 0; k < npoints; k++:
+                if i != k:
+                    d = self.distance(points[i], points[k])
+                    if d != -1:
+                        result.edges.append(Edge{node1 = points[i], node2 = points[k], weight = d})
+
+        return result
+
+
+def maze_to_graph(maze: byte**) -> Graph:
+    assert the_size > 0
+    graph = Graph{size = the_size}
+
+    for y = 0; y < the_size; y++:
+        for x = 0; x < the_size; x++:
+            if starts_with(&maze[y][x], ".."):
+                graph.add_simple_edge([x, y], [x+1, y])
+            if maze[y][x] == '.' and y+1 < the_size and maze[y+1][x] == '.':
+                graph.add_simple_edge([x, y], [x, y+1])
+
+    return graph
+
+
+global templates: byte*[MAX_SIZE][128]
+
+# Usage: graph_cache[letter][depth]
+global graph_cache: Graph[10][128]
+
+
+def get_graph(letter: byte, depth: int) -> Graph*:
+    assert 0 <= letter and letter < array_count(graph_cache)
+    assert 0 <= depth and depth < array_count(graph_cache[0])
+
+    if graph_cache[letter][depth].size == 0:
+        # Depth 0 graphs are inserted directly into the cache
+        assert depth > 0
+
+        # Size multiplies at every substitution
+        assert the_size > 0
+        old_expanded_size: int64 = the_size
+        for i = 0; i < depth-1; i++:
+            old_expanded_size *= the_size
+
+        result = Graph{size = old_expanded_size * the_size}
+        for y = 0; y < the_size; y++:
+            assert templates[letter][y] != NULL
+            for x = 0; x < the_size; x++:
+                offset = old_expanded_size*[x, y]
+                prev_g = get_graph(templates[letter][y][x], depth-1)
+
+                for e = prev_g.edges.ptr; e < prev_g.edges.end(); e++:
+                    result.edges.append(Edge{node1 = offset + e.node1, node2 = offset + e.node2, weight = e.weight})
+
+                    # Connect it to the graph that will be placed on the right (if any)
+                    if e.node1[0] == old_expanded_size-1:
+                        result.add_simple_edge(offset + e.node1, offset + e.node1 + [1, 0])
+                    if e.node2[0] == old_expanded_size-1:
+                        result.add_simple_edge(offset + e.node2, offset + e.node2 + [1, 0])
+
+                    # Connect it to the graph that will be placed below (if any)
+                    if e.node1[1] == old_expanded_size-1:
+                        result.add_simple_edge(offset + e.node1, offset + e.node1 + [0, 1])
+                    if e.node2[1] == old_expanded_size-1:
+                        result.add_simple_edge(offset + e.node2, offset + e.node2 + [0, 1])
+
+        graph_cache[letter][depth] = result.simplify()
+        free(result.edges.ptr)
+
+    assert graph_cache[letter][depth].size > 0
+    return &graph_cache[letter][depth]
+
+
+def main() -> int:
+    p = &input[0]
+    while *p != '\0':
+        line = take_line(&p)
+        assert is_ascii_string(line)
+        assert starts_with(line, "Room \"")
+        room_letter = line[6]
+
+        line = take_line(&p)
+        assert line[0] == '\0'
+
+        for y = 0; y < abs(the_size); y++:
+            line = take_line(&p)
+            if the_size == -1:
+                the_size = strlen(line) as int
+                assert the_size <= MAX_SIZE
+            assert the_size > 0
+            assert strlen(line) == the_size
+            templates[room_letter][y] = line
+
+        line = take_line(&p)
+        assert line[0] == '\0'
+
+        maze: byte*[MAX_SIZE]
+        for y = 0; y < the_size; y++:
+            maze[y] = take_line(&p)
+            assert strlen(maze[y]) == the_size
+
+        maze_graph = maze_to_graph(maze)
+        graph_cache[room_letter][0] = maze_graph.simplify()
+        free(maze_graph.edges.ptr)
+
+        # The command-line program I use removed double newlines in example input.
+        # This doesn't care how many newlines there are.
+        while *p == '\n':
+            p++
+
+    # This prints the answer twice, but doesn't matter really
+    #
+    # Output: 19472200
+    # Output: 19472200
+    big_grid_graph = get_graph('T', 9)
+    for e = big_grid_graph.edges.ptr; e < big_grid_graph.edges.end(); e++:
+        printf("%lld\n", e.weight)
+
+    # satisfy valgrind
+    for g = &graph_cache as Graph*; g < array_end(graph_cache) as Graph*; g++:
+        free(g.edges.ptr)
+    return 0
