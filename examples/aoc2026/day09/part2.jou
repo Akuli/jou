@@ -492,17 +492,13 @@ def main() -> int:
         if num_cycles > backup_num_cycles:
             printf("Worse than backup, restoring from backup.\n")
             # It became worse, restore from backup
-            #backup = grid  # TODO(Jou): why compile very slow?
-            assert sizeof(backup) == sizeof(grid)
-            memcpy(grid, backup, sizeof(grid))
+            backup = grid
 
         if num_cycles < backup_num_cycles:
             printf("Better than before, making backup.\n")
             print_grid(grid, dots, cycle_ids)
             # Take backup
-            #backup = grid  # TODO(Jou): why compile very slow?
-            assert sizeof(backup) == sizeof(grid)
-            memcpy(backup, grid, sizeof(grid))
+            backup = grid
             backup_num_cycles = num_cycles
 
         # Find shortest cycle and break it at a random dot place
