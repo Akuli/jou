@@ -3,6 +3,42 @@ import "stdlib/str.jou"
 import "stdlib/io.jou"
 
 
+class Symbol:
+    path: byte*
+    lineno: int
+    line_prefix: byte[500]  # e.g. "class Foo"
+    name: byte[500]  # e.g. "Foo"
+
+    def print(self) -> None:
+        printf("  %s:%d: %s\n", self.path, self.lineno, self.line_prefix)
+
+
+const MAX_SYMBOLS: int = 10000
+
+def get_symbols(out: Symbol*, path: byte*, prefix1: byte*, prefix2: byte*) -> int:
+    f = fopen(path, "rb")
+    assert f != NULL
+
+    nsymbols = 0
+    line: byte[4096]
+
+    for lineno = 1; fgets(line, sizeof(line), f) != NULL; lineno++:
+        if (
+            (starts_with(line, prefix1) and line[strlen(prefix1)] == ' ')
+            or (prefix2 != NULL and starts_with(line, prefix2) and line[strlen(prefix2)] == ' ')
+        ):
+            line[strcspn(line, "(:")] = '\0'
+            sym = Symbol{path = path, lineno = lineno}
+            snprintf(sym.line_prefix, sizeof(sym.line_prefix), "%s", line)
+            snprintf(sym.name, sizeof(sym.name), "%s", &line[strcspn(line, " ") + 1])
+
+            assert nsymbols < MAX_SYMBOLS
+            out[nsymbols++] = sym
+
+    fclose(f)
+    return nsymbols
+
+
 def strcmp_with_A_and_W_handling(s1: byte*, s2: byte*) -> int:
     a_tail = " A"
     w_tail = " W"
@@ -21,92 +57,26 @@ def strcmp_with_A_and_W_handling(s1: byte*, s2: byte*) -> int:
             return diff
     return 0
 
-def get_name(p: byte*) -> byte*:
-    p = strstr(p, " ")
-    assert p != NULL
-    p++
-    p[strcspn(p, "(:")] = '\0'
-    return p
+def check_order(symbols: Symbol*, nsymbols: int) -> None:
+    for i = 0; i+1 < nsymbols; i++:
+        assert symbols[i].lineno < symbols[i+1].lineno
+        if strcmp_with_A_and_W_handling(symbols[i].name, symbols[i+1].name) > 0:
+            printf("Not in alphabetical order:\n")
+            symbols[i].print()
+            symbols[i+1].print()
+            printf("\n")
 
 
-def check_types(path: byte*) -> None:
-    f = fopen(path, "rb")
-    assert f != NULL
-
-    prev_name: byte[500]
-    prev_name[0] = '\0'
-    prev_lineno = -1
-
-    line: byte[1024]
-    for lineno = 1; fgets(line, sizeof(line), f) != NULL; lineno++:
-        if starts_with(line, "class ") or starts_with(line, "enum "):
-            name = get_name(line)
-
-            if strcmp_with_A_and_W_handling(prev_name, name) > 0:
-                printf("Types are not in alphabetical order:\n")
-                printf("  %s:%d: %s\n", path, prev_lineno, prev_name)
-                printf("  %s:%d: %s\n", path, lineno, name)
-                printf("\n")
-
-            prev_lineno = lineno
-            snprintf(prev_name, sizeof(prev_name), "%s", name)
-
-    fclose(f)
-
-
-def check_functions(path: byte*) -> None:
-    f = fopen(path, "rb")
-    assert f != NULL
-
-    prev_name: byte[500]
-    prev_name[0] = '\0'
-    prev_lineno = -1
-
-    line: byte[1024]
-    for lineno = 1; fgets(line, sizeof(line), f) != NULL; lineno++:
-        if starts_with(line, "declare "):
-            name = get_name(line)
-
-            if strcmp_with_A_and_W_handling(prev_name, name) > 0:
-                printf("Functions are not in alphabetical order:\n")
-                printf("  %s:%d: %s\n", path, prev_lineno, prev_name)
-                printf("  %s:%d: %s\n", path, lineno, name)
-                printf("\n")
-
-            prev_lineno = lineno
-            snprintf(prev_name, sizeof(prev_name), "%s", name)
-
-    fclose(f)
-
-
-def check_constants(path: byte*) -> None:
-    f = fopen(path, "rb")
-    assert f != NULL
-
-    prev_name: byte[500]
-    prev_name[0] = '\0'
-    prev_lineno = -1
-
-    line: byte[1024]
-    for lineno = 1; fgets(line, sizeof(line), f) != NULL; lineno++:
-        if starts_with(line, "const "):
-            name = get_name(line)
-
-            if strcmp_with_A_and_W_handling(prev_name, name) > 0:
-                printf("Constants are not in alphabetical order:\n")
-                printf("  %s:%d: %s\n", path, prev_lineno, prev_name)
-                printf("  %s:%d: %s\n", path, lineno, name)
-                printf("\n")
-
-            prev_lineno = lineno
-            snprintf(prev_name, sizeof(prev_name), "%s", name)
-
-    fclose(f)
-
+global symbols: Symbol[MAX_SYMBOLS]
 
 def main() -> int:
-    check_types("stdlib/windows_api/kernel32.jou")
-    check_functions("stdlib/windows_api/kernel32.jou")
-    check_constants("stdlib/windows_api/kernel32.jou")
+    nsymbols = get_symbols(symbols, "stdlib/windows_api/kernel32.jou", "class", "enum")
+    check_order(symbols, nsymbols)
+
+    nsymbols = get_symbols(symbols, "stdlib/windows_api/kernel32.jou", "declare", NULL)
+    check_order(symbols, nsymbols)
+
+    nsymbols = get_symbols(symbols, "stdlib/windows_api/kernel32.jou", "const", NULL)
+    check_order(symbols, nsymbols)
 
     return 0
