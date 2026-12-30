@@ -335,9 +335,10 @@ Everything else is optional.
         then the output specified in `# Output1:` comments goes before the output specified in `# Output2:` comments,
         even when `# Output1:` comments are placed after `# Output2:` comments.
         An empty array means that all output comments are used in their original order.
-    - `expected_output_transforms` (default: `[]`) is an array of operations that will be done to the expected output collected from comments.
-        Currently the only supported operation is `{replace = "...", with = "..."}`, which finds and replaces substrings with another string.
-        For example, `{if = "WINDOWS", then = [{replace = '/', with = '\'}], else = []}` is useful if your test prints Windows paths.
+    - `expected_output_transforms` (default: `[]`) is an array of operations that will be done to the expected output collected from comments. The supported transforms are:
+        - `{replace = "...", with = "..."}` finds and replaces substrings with another string.
+            For example, `{if = "WINDOWS", then = [{replace = '/', with = '\'}], else = []}` is useful if your test prints Windows paths.
+        - `{replace_everything_with = "..."}` replaces the entire expected output with a string, regardless of what it was.
     - `skip_mode` (default: `"dont_skip"`) defines whether and how the test is skipped:
         - `"dont_skip"` means that the test will run unless something else causes it to be skipped.
             This is the default.
