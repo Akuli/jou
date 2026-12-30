@@ -112,6 +112,8 @@ def optimize(state: ThreadLocalCompilerState*, module: LLVMModule*, level: int) 
         filename = LLVMGetSourceFileName(module, &len)
         printf("[thread %zx] Optimizing %s (level %d)\n", pthread_self(), filename, level)
 
+    passes: byte[100]
+
     # Before we actually optimize, let's run a separate pass to make our stupid
     # generated LLVM IR less stupid.
     #
@@ -132,20 +134,17 @@ def optimize(state: ThreadLocalCompilerState*, module: LLVMModule*, level: int) 
     # I found memcpyopt by running "opt-19 --print-passes" and trying a few of
     # the function passes mentioned there. I don't really know what memcpyopt
     # is supposed to be used for or why LLVM doesn't do it by default.
+    assert 0 <= level and level <= 3
+    if level == 0:
+        passes = "memcpyopt"
+    else:
+        # I don't know why memcpyopt must be in parentheses
+        sprintf(passes, "function(memcpyopt),default<O%d>", level)
+
     options = LLVMCreatePassBuilderOptions()
-    error = LLVMRunPasses(module, "memcpyopt", state.target.machine, options)
+    error = LLVMRunPasses(module, passes, state.target.machine, options)
     LLVMDisposePassBuilderOptions(options)
     assert error == NULL  # I've never seen this fail
-
-    assert 0 <= level and level <= 3
-    if level != 0:
-        passes: byte[100]
-        sprintf(passes, "default<O%d>", level)
-
-        options = LLVMCreatePassBuilderOptions()
-        error = LLVMRunPasses(module, passes, state.target.machine, options)
-        LLVMDisposePassBuilderOptions(options)
-        assert error == NULL  # I've never seen this fail
 
     if global_compiler_state.args.verbosity >= 2:
         print_llvm_ir(module, True)
