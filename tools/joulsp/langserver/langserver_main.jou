@@ -141,20 +141,13 @@ def get_input_to_accumulator(state: LangserverState*) -> bool:
     if state.replay_file == NULL:
         size = 4096
         state.input_accumulator.grow(state.input_accumulator.len + size)
-        nbytes: intnative = read_from_stdin(state.input_accumulator.end(), size)
-
-        if nbytes == 0:
+        if not read_from_stdin(state.input_accumulator.end(), size):
             # EOF
             return False
-
-        for i = 0; i < nbytes; i++:
-            if state.input_accumulator.end()[i] == '\0':
-                langserver_fail("received zero byte on stdin")
-
-        state.input_accumulator.len += nbytes
+        state.input_accumulator.len += strlen(state.input_accumulator.end())
         return True
     else:
-        return read_input_from_replay_file_to_accumulator(state)
+        return read_input_from_replay_file(state, &state.input_accumulator)
 
 
 def consume_input(state: LangserverState*) -> None:

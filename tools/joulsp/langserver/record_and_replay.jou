@@ -27,7 +27,7 @@ declare ungetc(c: int, file: FILE*) -> int
 
 # Returns False on EOF
 @public
-def read_input_from_replay_file_to_accumulator(state: LangserverState*) -> bool:
+def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bool:
     assert state.replay_file != NULL
 
     # Read 'I' byte which means start of input
@@ -53,7 +53,7 @@ def read_input_from_replay_file_to_accumulator(state: LangserverState*) -> bool:
             case '\0':
                 break
             case _:
-                state.input_accumulator.append(c as byte)
+                out.append(c as byte)
 
     # Read FS events (file reads and stats)
 
