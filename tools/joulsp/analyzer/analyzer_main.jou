@@ -1,8 +1,11 @@
 import "stdlib/list.jou"
+import "stdlib/str.jou"
 import "stdlib/assert.jou"
 
 import "../allocator.jou"
 import "./analyzer_state.jou"
+import "./ast.jou"
+import "./files.jou"
 import "./parser.jou"
 import "./diagnostics.jou"
 
@@ -14,8 +17,10 @@ def analyze(state: AnalyzerState*) -> None:
     for fp = state.files.ptr; fp < state.files.end(); fp++:
         (*fp).diagnostics = Slice[Diagnostic]{}
 
-    for fp = state.files.ptr; fp < state.files.end(); fp++:
-        file: AnalyzerFile* = *fp
+    # index loop, so that it won't completely mess up as files are added...
+    # TODO: maybe this not ideal?
+    for i = 0; i < state.files.len; i++:
+        file: AnalyzerFile* = state.files.ptr[i]
         if not file.is_jou_file:
             continue
 
@@ -34,6 +39,14 @@ def analyze(state: AnalyzerState*) -> None:
 
         # TODO: don't parse every jou file every time
         ast = parse(list_to_slice(file.read_result.content), &dc, &state.analyze_allocator)
+
+        for stmt = ast.body.ptr; stmt < ast.body.end(); stmt++:
+            # TODO: make this much less hard-coded
+            if stmt.kind == AstStatementKind.Import and strcmp(stmt.path, "stdlib/io.jou") == 0:
+                assert state.stdlib_path != NULL
+                io_jou: byte[4096]
+                snprintf(io_jou, sizeof(io_jou), "%s/io.jou", state.stdlib_path)
+                read_analyzer_file(state, find_or_create_analyzer_file(state, io_jou))
 
 #        fprintf(get_stderr(), "--- AST for %s ---\n", file.path)
 #        ast.print(0)
