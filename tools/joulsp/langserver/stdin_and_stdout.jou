@@ -19,25 +19,18 @@ else:
 # Return value True means that buf now has data and a '\0' to indicate the end.
 # Return value False means EOF.
 @public
-def read_from_stdin(buf: byte*, buf_size: int) -> bool:
+def read_from_stdin(buf: byte*, buf_size: int) -> int:
     if WINDOWS:
         nbytes: uint32 = 0
-        ret = ReadFile(GetStdHandle(STD_INPUT_HANDLE), buf, (buf_size - 1) as uint32, &nbytes, NULL)
+        ret = ReadFile(GetStdHandle(STD_INPUT_HANDLE), buf, buf_size as uint32, &nbytes, NULL)
         if ret == 0:
             langserver_fail_with_windows_error("reading stdin failed", GetLastError())
     else:
-        nbytes = read(0, buf, buf_size - 1) as int
+        nbytes = read(0, buf, buf_size)
         if nbytes < 0:
             langserver_fail_with_errno("reading stdin failed", get_errno())
 
-    if nbytes == 0:
-        return False
-
-    for i = 0; i < nbytes; i++:
-        if buf[i] == '\0':
-            langserver_fail("received zero byte on stdin")
-    buf[nbytes] = '\0'
-    return True
+    return nbytes as int
 
 
 @public
@@ -78,7 +71,9 @@ def write_to_stdout(string: byte*) -> None:
 def main() -> int:
     buf: byte[100]
     while True:
-        if not read_from_stdin(buf, sizeof(buf)):
+        nbytes = read_from_stdin(buf, sizeof(buf) - 1)
+        if nbytes == 0:
             write_to_stdout("EOF\n")
             return 0
+        buf[nbytes] = '\0'
         write_to_stdout(buf)
