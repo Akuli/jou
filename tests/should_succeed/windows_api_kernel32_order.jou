@@ -7,15 +7,14 @@ class Symbol:
     path: byte*
     lineno: int
     line_prefix: byte[500]  # e.g. "class Foo"
-    name: byte[500]  # e.g. "Foo"
+    # TODO(Jou): why does this compile ~2.6x slower if I bump this from 100 to 500?
+    name: byte[100]  # e.g. "Foo"
 
     def print(self) -> None:
         printf("  %s:%d: %s\n", self.path, self.lineno, self.line_prefix)
 
 
-const MAX_SYMBOLS: int = 10000
-
-def get_symbols(out: Symbol*, path: byte*, prefix1: byte*, prefix2: byte*) -> int:
+def get_symbols(out: Symbol*, out_max: int, path: byte*, prefix1: byte*, prefix2: byte*) -> int:
     f = fopen(path, "rb")
     assert f != NULL
 
@@ -28,12 +27,11 @@ def get_symbols(out: Symbol*, path: byte*, prefix1: byte*, prefix2: byte*) -> in
             or (prefix2 != NULL and starts_with(line, prefix2) and line[strlen(prefix2)] == ' ')
         ):
             line[strcspn(line, "(:")] = '\0'
-            sym = Symbol{path = path, lineno = lineno}
+            assert nsymbols < out_max
+            sym = &symbols[nsymbols++]
+            *sym = Symbol{path = path, lineno = lineno}
             snprintf(sym.line_prefix, sizeof(sym.line_prefix), "%s", line)
             snprintf(sym.name, sizeof(sym.name), "%s", &line[strcspn(line, " ") + 1])
-
-            assert nsymbols < MAX_SYMBOLS
-            out[nsymbols++] = sym
 
     fclose(f)
     return nsymbols
@@ -67,16 +65,16 @@ def check_order(symbols: Symbol*, nsymbols: int) -> None:
             printf("\n")
 
 
-global symbols: Symbol[MAX_SYMBOLS]
+global symbols: Symbol[10_000]
 
 def main() -> int:
-    nsymbols = get_symbols(symbols, "stdlib/windows_api/kernel32.jou", "class", "enum")
+    nsymbols = get_symbols(symbols, array_count(symbols), "stdlib/windows_api/kernel32.jou", "class", "enum")
     check_order(symbols, nsymbols)
 
-    nsymbols = get_symbols(symbols, "stdlib/windows_api/kernel32.jou", "declare", NULL)
+    nsymbols = get_symbols(symbols, array_count(symbols), "stdlib/windows_api/kernel32.jou", "declare", NULL)
     check_order(symbols, nsymbols)
 
-    nsymbols = get_symbols(symbols, "stdlib/windows_api/kernel32.jou", "const", NULL)
+    nsymbols = get_symbols(symbols, array_count(symbols), "stdlib/windows_api/kernel32.jou", "const", NULL)
     check_order(symbols, nsymbols)
 
     return 0
