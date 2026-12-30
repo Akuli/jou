@@ -88,7 +88,7 @@ def handle_S_setTrace() -> None:
 def handle_textDocument_didOpen(state: LangserverState*, params_json: byte*) -> None:
     if not json_to_fixed_size_string(json_get(json_get(params_json, "textDocument"), "uri"), big_buffer, sizeof(big_buffer)):
         langserver_fail("could not read file URI from textDocument/didOpen params")
-    uri_to_path(big_buffer)
+    uri_to_path(state, big_buffer)
 
     # Track all file types, anything can go into embed_binary_file() or embed_text_file()
     # TODO: is there a way to ask later what file content is currently?
@@ -121,7 +121,7 @@ def handle_textDocument_didOpen(state: LangserverState*, params_json: byte*) -> 
 def handle_textDocument_didChange(state: LangserverState*, params_json: byte*) -> None:
     if not json_to_fixed_size_string(json_get(json_get(params_json, "textDocument"), "uri"), big_buffer, sizeof(big_buffer)):
         langserver_fail("could not read file URI from textDocument/didChange params")
-    uri_to_path(big_buffer)
+    uri_to_path(state, big_buffer)
 
     file = find_analyzer_file(&state.analyzer_state, big_buffer)
     if file == NULL:
@@ -171,7 +171,7 @@ def handle_textDocument_didChange(state: LangserverState*, params_json: byte*) -
 def handle_textDocument_didClose(state: LangserverState*, params_json: byte*) -> None:
     if not json_to_fixed_size_string(json_get(json_get(params_json, "textDocument"), "uri"), big_buffer, sizeof(big_buffer)):
         langserver_fail("could not read file URI from textDocument/didClose params")
-    uri_to_path(big_buffer)
+    uri_to_path(state, big_buffer)
 
     file = find_analyzer_file(&state.analyzer_state, big_buffer)
     if file == NULL:
@@ -199,7 +199,7 @@ def handle_textDocument_didClose(state: LangserverState*, params_json: byte*) ->
     begin_jsonrpc_message(state)
     state.out.key("method").string("textDocument/publishDiagnostics")
     state.out.key("params").begin_object()
-    path_to_uri(file.path, big_buffer, sizeof(big_buffer))
+    path_to_uri(state, file.path, big_buffer, sizeof(big_buffer))
     state.out.key("uri").string(big_buffer)
     state.out.key("diagnostics").begin_array()
     state.out.end_array()

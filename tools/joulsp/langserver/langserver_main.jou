@@ -44,7 +44,7 @@ def publish_diagnostics(state: LangserverState*) -> None:
         state.out.key("method").string("textDocument/publishDiagnostics")
         state.out.key("params").begin_object()
 
-        path_to_uri(file.path, big_buffer, sizeof(big_buffer))
+        path_to_uri(state, file.path, big_buffer, sizeof(big_buffer))
         state.out.key("uri").string(big_buffer)
         state.out.key("diagnostics").begin_array()
 
@@ -129,17 +129,33 @@ def get_input(state: LangserverState*) -> byte*:
 
 def init_record_and_replay(state: LangserverState*) -> None:
     # Primeagen says, always add a version number, sure lets do it i guess
-    file_format_header = "joulsp replay v1\n"
+    # Update: He was right, I wanted to add a thing :)
+    file_format_header = "joulsp replay v2\n"
 
     if state.replay_file != NULL:
-        header_size = fread(big_buffer, 1, strlen(file_format_header), state.replay_file)
-        if header_size != strlen(file_format_header) or memcmp(big_buffer, file_format_header, header_size) != 0:
+        big_buffer[0] = '\0'
+        fgets(big_buffer, sizeof(big_buffer), state.replay_file)
+        if strcmp(big_buffer, file_format_header) != 0:
             langserver_fail("unsupported file format in replay file")
+
+        big_buffer[0] = '\0'
+        fgets(big_buffer, sizeof(big_buffer), state.replay_file)
+        flags = split_by_ascii_whitespace(big_buffer)
+        for f = flags.ptr; f < flags.end(); f++:
+            match *f with strcmp:
+                case "windows=1":
+                    state.analyzer_state.windows_paths = True
+                case "windows=0":
+                    state.analyzer_state.windows_paths = False
+                case _:
+                    langserver_fail("unknown flag in replay file")
+        free(flags.ptr)
 
         state.analyzer_state.real_file_system_is_banned = True
 
     if state.record_file != NULL:
         fputs(file_format_header, state.record_file)
+        fprintf(state.record_file, "windows=%d\n", state.analyzer_state.windows_paths)
 
 
 def consume_input(state: LangserverState*) -> None:
@@ -187,9 +203,15 @@ def consume_input(state: LangserverState*) -> None:
 
 @public
 def langserver(record_file: FILE*, replay_file: FILE*, debug_prints: bool) -> int:
-    state = LangserverState{record_file = record_file, replay_file = replay_file}
-    state.analyzer_state.mode = AnalyzerMode.Langserver
-    state.analyzer_state.debug_prints = debug_prints
+    state = LangserverState{
+        record_file = record_file,
+        replay_file = replay_file,
+        analyzer_state = AnalyzerState{
+            mode = AnalyzerMode.Langserver,
+            windows_paths = WINDOWS,
+            debug_prints = debug_prints,
+        },
+    }
     init_record_and_replay(&state)
 
     while True:

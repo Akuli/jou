@@ -14,6 +14,7 @@ import "stdlib/ascii.jou"
 import "stdlib/str.jou"
 
 import "./fail.jou"
+import "./langserver_state.jou"
 
 
 # Can't use big_buffer because the string being converted might come from it
@@ -66,8 +67,8 @@ def uri_to_path_posix(uri: byte*) -> None:
     remove_first_n_bytes(uri, 7)
 
 @public
-def uri_to_path(uri: byte*) -> None:
-    if WINDOWS:
+def uri_to_path(state: LangserverState*, uri: byte*) -> None:
+    if state.analyzer_state.windows_paths:
         uri_to_path_windows(uri)
     else:
         uri_to_path_posix(uri)
@@ -124,8 +125,8 @@ def path_to_uri_posix(path: byte*, uri: byte*, uri_size: int) -> None:
     *uri = '\0'
 
 @public
-def path_to_uri(path: byte*, uri: byte*, uri_size: int) -> None:
-    if WINDOWS:
+def path_to_uri(state: LangserverState*, path: byte*, uri: byte*, uri_size: int) -> None:
+    if state.analyzer_state.windows_paths:
         path_to_uri_windows(path, uri, uri_size)
     else:
         path_to_uri_posix(path, uri, uri_size)
