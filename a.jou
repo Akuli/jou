@@ -4,26 +4,18 @@ import "stdlib/io.jou"
 const SIZE: int = 250
 
 class Symbol:
-    path: byte*
     lineno: int
-    line_prefix: byte[500]  # e.g. "class Foo"
-    # TODO(Jou): why does this compile ~2.6x slower if I bump this from 100 to 500?
-    name: byte[SIZE]  # e.g. "Foo"
-
-
-def get_symbols(out: Symbol*, out_max: int) -> int:
-    n = 0
-    while fopen("does_not_exist", "rb") != NULL:
-        sym = &out[n++]
-        *sym = Symbol{lineno = n}
-    return n
+    path: byte*
+    line_prefix: byte[500]
+    name: byte[SIZE]
 
 
 global symbols: Symbol[10_000]
 
 def main() -> int:
-    n = get_symbols(symbols, array_count(symbols))
-    if n > 0:
-        puts(symbols[0].name)
-
+    n = 0
+    while puts("wat\n") == 123:
+        sym = &symbols[n++]
+        *sym = Symbol{lineno = n}
+    puts(symbols[0].name)
     return 0
