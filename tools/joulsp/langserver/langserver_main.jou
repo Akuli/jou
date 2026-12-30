@@ -137,6 +137,12 @@ def publish_diagnostics(state: LangserverState*) -> None:
         allocator.reset(checkpoint)
 
 
+def next_word(s: byte*) -> byte*:
+    s = &s[strcspn(s, " ")]
+    s = &s[strspn(s, " ")]
+    return s
+
+
 # TODO(Jou): stdlib?
 declare ungetc(c: int, file: FILE*) -> int
 
@@ -208,26 +214,22 @@ def get_input_to_accumulator(state: LangserverState*) -> bool:
                 #
                 # Serror <path>
                 # <message>
-                if sscanf(big_buffer, "ok %lld %lld %n", &ev.size, &ev.mtime, &i) == 2:
+                if starts_with(big_buffer, "ok "):
                     ev.ok = True
-                    assert i != -1
-                    assert ev.size >= 0
-                    assert ev.mtime >= 0
+                    ev.size = atoll(next_word(big_buffer))
+                    ev.mtime = atoll(next_word(next_word(big_buffer)))
+                    ev.path = state.replay_fs_events_allocator.strdup(next_word(next_word(next_word(big_buffer))))
                 elif starts_with(big_buffer, "error "):
                     ev.ok = False
-                    i = 6
-                else:
-                    langserver_fail("failed to parse stat info in replay file")
-
-                ev.path = state.replay_fs_events_allocator.strdup(&big_buffer[i])
-                if not ev.ok:
+                    ev.path = state.replay_fs_events_allocator.strdup(next_word(big_buffer))
                     fgets(ev.error, sizeof(ev.error), state.replay_file)
                     assert ends_with(ev.error, "\n")
                     ev.error[strlen(ev.error) - 1] = '\0'
+                else:
+                    langserver_fail("failed to parse stat info in replay file")
 
                 c = fgetc(state.replay_file)
                 assert c == '\0'
-
                 state.replay_fs_events.append(&state.replay_fs_events_allocator, ev)
 
             case 'R':  # read
@@ -248,31 +250,28 @@ def get_input_to_accumulator(state: LangserverState*) -> bool:
                 #
                 # Rerror <size> <path>
                 # <message>
-                if sscanf(big_buffer, "ok %lld %n", &ev.size, &i) == 2:
+                if starts_with(big_buffer, "ok "):
                     ev.ok = True
-                    assert i != -1
-                elif starts_with(big_buffer, "error "):
-                    ev.ok = False
-                    i = 6
-                else:
-                    langserver_fail("failed to parse stat info in replay file")
-
-                ev.path = state.replay_fs_events_allocator.strdup(&big_buffer[i])
-
-                if ev.ok:
+                    ev.size = atoi(next_word(big_buffer))
                     assert ev.size >= 0
+                    ev.path = state.replay_fs_events_allocator.strdup(next_word(next_word(big_buffer)))
                     ev.content = state.replay_fs_events_allocator.alloc(ev.size as intnative)
                     ret = fread(ev.content, 1, ev.size as intnative, state.replay_file)
                     if ret < ev.size:
                         langserver_fail("failed to read file content from replay file for replaying a read")
-                else:
+                elif starts_with(big_buffer, "error "):
+                    ev.ok = False
+                    ev.size = atoi(next_word(big_buffer))
+                    assert ev.size >= 0
+                    ev.path = state.replay_fs_events_allocator.strdup(next_word(next_word(big_buffer)))
                     fgets(ev.error, sizeof(ev.error), state.replay_file)
                     assert ends_with(ev.error, "\n")
                     ev.error[strlen(ev.error) - 1] = '\0'
+                else:
+                    langserver_fail("failed to parse read info in replay file")
 
                 c = fgetc(state.replay_file)
                 assert c == '\0'
-
                 state.replay_fs_events.append(&state.replay_fs_events_allocator, ev)
 
             case EOF:
@@ -305,13 +304,15 @@ def record_and_replay_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> 
                 break
 
         if not found:
-            snprintf(
-                big_buffer,
-                sizeof(big_buffer),
-                "the langserver tried to stat \"%s\" during replay, but there's no such stat in the replay file, and accessing the real file system is forbidden during replay",
-                path,
-            )
-            langserver_fail(big_buffer)
+            if getenv("JOULSP_JUST_LET_IT_READ") == NULL:
+                snprintf(
+                    big_buffer,
+                    sizeof(big_buffer),
+                    "the langserver tried to stat \"%s\" during replay, but there's no such stat in the replay file, and accessing the real file system is forbidden during replay",
+                    path,
+                )
+                langserver_fail(big_buffer)
+            result = analyzer_default_stat_func(analyzer_state, path)
 
     # During record, write results to the record file
     if state.record_file != NULL:
@@ -349,13 +350,15 @@ def record_and_replay_read_func(analyzer_state: AnalyzerState*, path: byte*, res
                 break
 
         if not found:
-            snprintf(
-                big_buffer,
-                sizeof(big_buffer),
-                "the langserver tried to stat \"%s\" during replay, but there's no such stat in the replay file, and accessing the real file system is forbidden during replay",
-                path,
-            )
-            langserver_fail(big_buffer)
+            if getenv("JOULSP_JUST_LET_IT_READ") == NULL:
+                snprintf(
+                    big_buffer,
+                    sizeof(big_buffer),
+                    "the langserver tried to read \"%s\" during replay, but there's no such read in the replay file, and accessing the real file system is forbidden during replay",
+                    path,
+                )
+                langserver_fail(big_buffer)
+            analyzer_default_read_func(analyzer_state, path, result)
 
     # During record, write results to the record file
     if state.record_file != NULL:
