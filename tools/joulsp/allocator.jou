@@ -1,6 +1,7 @@
 # TODO(Jou): maybe all of this really belongs to Jou stdlib
 
 import "stdlib/assert.jou"
+import "stdlib/list.jou"
 import "stdlib/mem.jou"
 import "stdlib/str.jou"
 import "stdlib/intnative.jou"
@@ -231,3 +232,9 @@ class Slice[T]:
     @inline
     def set_end(self, new_end: T*) -> None:
         self.len = ((new_end as intnative) - (self.ptr as intnative)) // sizeof(*self.ptr)
+
+
+# TODO(Jou): generic functions? or built-in slices??!...
+@public
+def list_to_slice(list: List[byte]) -> Slice[byte]:
+    return Slice[byte]{ptr = list.ptr, len = list.len}

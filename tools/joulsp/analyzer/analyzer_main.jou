@@ -1,5 +1,4 @@
 import "stdlib/list.jou"
-import "stdlib/intnative.jou"
 import "stdlib/assert.jou"
 
 import "../allocator.jou"
@@ -25,20 +24,16 @@ def analyze(state: AnalyzerState*) -> None:
         if not file.is_open_in_editor:
             continue
 
-        assert file.content != NULL
+        assert file.read_result.ok
 
         dc = DiagnosticsCollector{
             allocator = &state.analyze_allocator,
             out = &file.diagnostics,
-            file_content_start = file.content,
+            file_content_start = file.read_result.content.ptr,
         }
 
         # TODO: don't parse every jou file every time
-        ast = parse(
-            Slice[byte]{ptr = file.content, len = file.size as intnative},
-            &dc,
-            &state.analyze_allocator,
-        )
+        ast = parse(list_to_slice(file.read_result.content), &dc, &state.analyze_allocator)
 
 #        fprintf(get_stderr(), "--- AST for %s ---\n", file.path)
 #        ast.print(0)

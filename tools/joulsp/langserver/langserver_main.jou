@@ -33,12 +33,11 @@ def publish_diagnostics(state: LangserverState*) -> None:
             continue
 
         # TODO: not quite right?
-        if file.content == NULL:
+        if not file.read_result.ok:
             continue
-        content_slice = Slice[byte]{ptr = file.content, len = file.size as intnative}
 
         checkpoint = allocator.bytes_allocated
-        lineno_table = build_lineno_table(allocator, content_slice)
+        lineno_table = build_lineno_table(allocator, list_to_slice(file.read_result.content))
 
         begin_jsonrpc_message(state)
         state.out.key("method").string("textDocument/publishDiagnostics")
@@ -49,8 +48,8 @@ def publish_diagnostics(state: LangserverState*) -> None:
         state.out.key("diagnostics").begin_array()
 
         for diag = file.diagnostics.ptr; diag < file.diagnostics.end(); diag++:
-            lsp_start_pos = byte_offset_to_lsp_position(content_slice, lineno_table, diag.start_offset)
-            lsp_end_pos = byte_offset_to_lsp_position(content_slice, lineno_table, diag.end_offset)
+            lsp_start_pos = byte_offset_to_lsp_position(list_to_slice(file.read_result.content), lineno_table, diag.start_offset)
+            lsp_end_pos = byte_offset_to_lsp_position(list_to_slice(file.read_result.content), lineno_table, diag.end_offset)
 
             state.out.begin_object()
 
@@ -127,6 +126,28 @@ def get_input(state: LangserverState*) -> byte*:
                 langserver_fail(big_buffer)
 
 
+def record_and_replay_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatResult:
+    # This is a bit hacky, but it works
+    offset = &(NULL as LangserverState*).analyzer_state as intnative
+    state = &(analyzer_state as byte*)[-offset] as LangserverState*
+    assert &state.analyzer_state == analyzer_state
+
+    # TODO: during record, write results to the record file
+    # TODO: during replay, get results from the record file
+    assert False
+
+
+def record_and_replay_read_func(analyzer_state: AnalyzerState*, path: byte*, result: AnalyzerReadResult*) -> None:
+    # This is a bit hacky, but it works
+    offset = &(NULL as LangserverState*).analyzer_state as intnative
+    state = &(analyzer_state as byte*)[-offset] as LangserverState*
+    assert &state.analyzer_state == analyzer_state
+
+    # TODO: during record, write results to the record file
+    # TODO: during replay, get results from the record file
+    assert False
+
+
 def init_record_and_replay(state: LangserverState*) -> None:
     # Primeagen says, always add a version number, sure lets do it i guess
     # Update: He was right, I wanted to add a thing :)
@@ -151,11 +172,13 @@ def init_record_and_replay(state: LangserverState*) -> None:
                     langserver_fail("unknown flag in replay file")
         free(flags.ptr)
 
-        state.analyzer_state.real_file_system_is_banned = True
-
     if state.record_file != NULL:
         fputs(file_format_header, state.record_file)
         fprintf(state.record_file, "windows=%d\n", state.analyzer_state.windows_paths)
+
+    if state.replay_file != NULL or state.record_file != NULL:
+        state.analyzer_state.stat_func = record_and_replay_stat_func
+        state.analyzer_state.read_func = record_and_replay_read_func
 
 
 def consume_input(state: LangserverState*) -> None:

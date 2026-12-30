@@ -13,34 +13,40 @@ def test_existing_file() -> None:
 
     # Output: new file "tests/data/hellohellohello.txt", content is unknown for now
     file = find_or_create_analyzer_file(&state, "tests/data/hellohellohello.txt")
-    assert file.content == NULL
-    assert file.error == NULL
+    assert not file.read_result.ok
+    assert file.read_result.error[0] == '\0'
 
     # Output: stat "tests/data/hellohellohello.txt" --> success, 15 bytes
     # Output: read file "tests/data/hellohellohello.txt" (15 bytes) --> success
     read_analyzer_file(&state, file)
-    assert file.content != NULL
-    assert file.error == NULL
+    assert file.read_result.ok
+    assert file.read_result.content.len == 15
+    assert file.read_result.error[0] == '\0'
 
-    # Output: hellohellohello d98fae891d609cb416b61735dc8d6e14
-    printf("%s %016llx%016llx\n", file.content, file.content_hash[0], file.content_hash[1])
+    # Output: hellohellohello
+    printf("%s\n", file.read_result.content.ptr)
     fflush(get_stdout())  # debug prints go to stderr, don't mix them up
 
     # These do nothing
     read_analyzer_file(&state, file)
     stat_analyzer_file(&state, file)
+    assert file.read_result.ok
 
-    invalidate_analyzer_files_changed_on_disk(&state)
-    # This stats it again but doesn't read it again
+    # This stats the file to detect if it changed. It didn't, so the read
+    # result is reused.
+    #
     # Output: stat "tests/data/hellohellohello.txt" --> success, 15 bytes
-    read_analyzer_file(&state, file)
+    invalidate_analyzer_files_changed_on_disk(&state)
+    assert file.stat_result.ok  # It statted the file again
+    assert file.read_result.ok
 
     # Output: hellohellohello
-    puts(file.content)
+    puts(file.read_result.content.ptr)
     fflush(get_stdout())
 
     # satisfy valgrind
     for f = state.files.ptr; f < state.files.end(); f++:
+        free((*f).read_result.content.ptr)
         (*f).allocator.free_everything()
     free(state.files.ptr)
 
@@ -50,15 +56,18 @@ def test_404() -> None:
 
     # Output: new file "does_not_exist_lol.txt", content is unknown for now
     file = find_or_create_analyzer_file(&state, "does_not_exist_lol.txt")
-    assert file.content == NULL
-    assert file.error == NULL
+    assert not file.stat_result.ok
+    assert not file.read_result.ok
+    assert file.stat_result.error[0] == '\0'
+    assert file.read_result.error[0] == '\0'
 
     # Output: stat "does_not_exist_lol.txt" --> No such file or directory
     read_analyzer_file(&state, file)
-    assert file.content == NULL
-    assert file.error != NULL
-    assert file.size == -1
-    assert file.mtime_ns == -1
+    assert not file.stat_result.ok
+    assert not file.read_result.ok
+    puts(file.stat_result.error)  # Output: No such file or directory
+    puts(file.read_result.error)  # Output: No such file or directory
+    fflush(get_stdout())
 
     # These do nothing. An error result is also a result, so there's nothing to do.
     read_analyzer_file(&state, file)
@@ -66,16 +75,22 @@ def test_404() -> None:
 
     # Invalidation clears the error and allows retrying
     invalidate_analyzer_files_changed_on_disk(&state)
-    assert file.content == NULL
-    assert file.error == NULL
+    assert not file.stat_result.ok
+    assert not file.read_result.ok
+    assert file.stat_result.error[0] == '\0'
+    assert file.read_result.error[0] == '\0'
 
     # Output: stat "does_not_exist_lol.txt" --> No such file or directory
     read_analyzer_file(&state, file)
-    assert file.content == NULL
-    assert file.error != NULL
+    assert not file.stat_result.ok
+    assert not file.read_result.ok
+    puts(file.stat_result.error)  # Output: No such file or directory
+    puts(file.read_result.error)  # Output: No such file or directory
+    fflush(get_stdout())
 
     # satisfy valgrind
     for f = state.files.ptr; f < state.files.end(); f++:
+        free((*f).read_result.content.ptr)
         (*f).allocator.free_everything()
     free(state.files.ptr)
 
