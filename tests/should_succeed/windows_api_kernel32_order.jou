@@ -1,0 +1,80 @@
+import "stdlib/assert.jou"
+import "stdlib/str.jou"
+import "stdlib/io.jou"
+
+
+class Symbol:
+    path: byte*
+    lineno: int
+    line_prefix: byte[500]  # e.g. "class Foo"
+    # TODO(Jou): why does this compile ~2.6x slower if I bump this from 100 to 500?
+    name: byte[100]  # e.g. "Foo"
+
+    def print(self) -> None:
+        printf("  %s:%d: %s\n", self.path, self.lineno, self.line_prefix)
+
+
+def get_symbols(out: Symbol*, out_max: int, path: byte*, prefix1: byte*, prefix2: byte*) -> int:
+    f = fopen(path, "rb")
+    assert f != NULL
+
+    n = 0
+    line: byte[4096]
+
+    for lineno = 1; fgets(line, sizeof(line), f) != NULL; lineno++:
+        if (
+            (starts_with(line, prefix1) and line[strlen(prefix1)] == ' ')
+            or (prefix2 != NULL and starts_with(line, prefix2) and line[strlen(prefix2)] == ' ')
+        ):
+            line[strcspn(line, "(:")] = '\0'
+            assert n < out_max
+            sym = &out[n++]
+            *sym = Symbol{path = path, lineno = lineno}
+            snprintf(sym.line_prefix, sizeof(sym.line_prefix), "%s", line)
+            snprintf(sym.name, sizeof(sym.name), "%s", &line[strcspn(line, " ") + 1])
+
+    fclose(f)
+    return n
+
+
+def strcmp_with_A_and_W_handling(s1: byte*, s2: byte*) -> int:
+    a_tail = " A"
+    w_tail = " W"
+    while *s1 != '\0' or *s2 != '\0':
+        # Ensure that MoveFileA and MoveFileW come before MoveFileExA and MoveFileExW
+        if strcmp(s1, "A") == 0 and s1 != &a_tail[1]:
+            s1 = a_tail
+        if strcmp(s2, "A") == 0 and s2 != &a_tail[1]:
+            s2 = a_tail
+        if strcmp(s1, "W") == 0 and s1 != &w_tail[1]:
+            s1 = w_tail
+        if strcmp(s2, "W") == 0 and s2 != &w_tail[1]:
+            s2 = w_tail
+        diff = (*s1++ as int) - (*s2++ as int)
+        if diff != 0:
+            return diff
+    return 0
+
+def check_order(symbols: Symbol*, n: int) -> None:
+    for i = 0; i+1 < n; i++:
+        assert symbols[i].lineno < symbols[i+1].lineno
+        if strcmp_with_A_and_W_handling(symbols[i].name, symbols[i+1].name) > 0:
+            printf("Not in alphabetical order:\n")
+            symbols[i].print()
+            symbols[i+1].print()
+            printf("\n")
+
+
+global symbols: Symbol[10_000]
+
+def main() -> int:
+    n = get_symbols(symbols, array_count(symbols), "stdlib/windows_api/kernel32.jou", "class", "enum")
+    check_order(symbols, n)
+
+    n = get_symbols(symbols, array_count(symbols), "stdlib/windows_api/kernel32.jou", "declare", NULL)
+    check_order(symbols, n)
+
+    n = get_symbols(symbols, array_count(symbols), "stdlib/windows_api/kernel32.jou", "const", NULL)
+    check_order(symbols, n)
+
+    return 0
