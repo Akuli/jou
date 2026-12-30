@@ -112,8 +112,6 @@ def optimize(state: ThreadLocalCompilerState*, module: LLVMModule*, level: int) 
         filename = LLVMGetSourceFileName(module, &len)
         printf("[thread %zx] Optimizing %s (level %d)\n", pthread_self(), filename, level)
 
-    passes: byte[100]
-
     # Before we actually optimize, let's run a separate pass to make our stupid
     # generated LLVM IR less stupid.
     #
@@ -134,6 +132,7 @@ def optimize(state: ThreadLocalCompilerState*, module: LLVMModule*, level: int) 
     # I found memcpyopt by running "opt-19 --print-passes" and trying a few of
     # the function passes mentioned there. I don't really know what memcpyopt
     # is supposed to be used for or why LLVM doesn't do it by default.
+    passes: byte[100]
     assert 0 <= level and level <= 3
     if level == 0:
         passes = "memcpyopt"
