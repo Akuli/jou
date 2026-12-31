@@ -3,7 +3,6 @@ import "stdlib/json.jou"
 import "stdlib/assert.jou"
 import "stdlib/intnative.jou"
 import "stdlib/list.jou"
-import "stdlib/ascii.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
 import "stdlib/errno.jou"
@@ -50,6 +49,7 @@ def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bo
     c = fgetc(state.replay_file)
     assert c == '\n'
 
+    # TODO(Jou): if seeking was a thing, that might be simpler than this
     while read_or_stat_coming_up(state.replay_file):
         fgets_ret = fgets(big_buffer, sizeof(big_buffer), state.replay_file)
         assert fgets_ret != NULL
@@ -62,26 +62,25 @@ def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bo
             fgets_ret = fgets(big_buffer, sizeof(big_buffer), state.replay_file)
             assert fgets_ret != NULL
             ev.extend(&state.replay_fs_events_allocator, Slice[byte]{ptr = big_buffer, len = strlen(big_buffer)})
-        else:
-            assert ends_with(big_buffer, " --> ok\n")
-            if starts_with(big_buffer, "READ("):
-                # add file content
-                close_paren = strrchr(big_buffer, ')')
-                assert close_paren != NULL
-                assert starts_with(close_paren, ") ")
-                ret = sscanf(") %d bytes", close_paren, &n)
-                assert ret == 1
-                assert n >= 0
-                n++  # also read the trailing newline after file content
-                while n --> 0:
-                    c = fgetc(state.replay_file)
-                    assert c != EOF
-                    ev.append(&state.replay_fs_events_allocator, c as byte)
+        elif starts_with(big_buffer, "READ("):
+            # add file content
+            close_paren = strrchr(big_buffer, ')')
+            assert close_paren != NULL
+            ret = sscanf(close_paren, ") %d bytes ", &n)
+            assert ret == 1
+            assert n >= 0
+            n++  # also read the trailing newline after file content
+            while n --> 0:
+                c = fgetc(state.replay_file)
+                assert c != EOF
+                ev.append(&state.replay_fs_events_allocator, c as byte)
 
         # make sure it's safe to treat these as strings
         ev.append(&state.replay_fs_events_allocator, '\0')
 
         state.replay_fs_events.append(&state.replay_fs_events_allocator, ev.ptr)
+
+    return True
 
 
 def rr_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatResult:
@@ -102,7 +101,7 @@ def rr_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatRes
             if starts_with(*ev, big_buffer):
                 p = &(*ev)[strlen(big_buffer)]
                 size, mtime: int64
-                if sscanf("ok size=%lld mtime=%lld\n", p, &size, &mtime) == 2:
+                if sscanf(p, "ok size=%lld mtime=%lld\n", &size, &mtime) == 2:
                     result = AnalyzerStatResult{ok = True, size = size, mtime = mtime}
                 else:
                     assert starts_with(p, "error\n")
@@ -126,6 +125,7 @@ def rr_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatRes
     # During record, write results to the record file
     if state.record_file != NULL:
         assert strstr(path, "\n") == NULL  # come on... why would someone name a file like this?
+        assert strstr(path, " --> ") == NULL  # come on... why would someone name a file like this?
         assert strstr(result.error, "\n") == NULL
         if result.ok:
             assert result.error[0] == '\0'
@@ -151,11 +151,18 @@ def rr_read_func(analyzer_state: AnalyzerState*, path: byte*, result: AnalyzerRe
     else:
         found = False
 
-        for p = state.replay_fs_events.ptr; p < state.replay_fs_events.end(); p++:
-            if p.kind == LangserverFSEventKind.Read and strcmp(p.path, path) == 0 and p.size == result.content.len:
-                result.ok = p.ok
-                result.error = p.error
-                memcpy(result.content.ptr, p.content, result.content.len as intnative)
+        snprintf(big_buffer, sizeof(big_buffer), "READ(%s) %zd bytes --> ", path, result.content.len)
+        for ev = state.replay_fs_events.ptr; ev < state.replay_fs_events.end(); ev++:
+            if starts_with(*ev, big_buffer):
+                p = &(*ev)[strlen(big_buffer)]
+                if starts_with(p, "ok\n"):
+                    result.ok = True
+                    memcpy(result.content.ptr, &p[3], result.content.len as intnative)
+                else:
+                    assert starts_with(p, "error\n")
+                    p = &p[6]
+                    result.ok = False
+                    snprintf(result.error, sizeof(result.error), "%.*s", strcspn(p, "\n") as int, p)
                 found = True
                 break
 
@@ -173,6 +180,7 @@ def rr_read_func(analyzer_state: AnalyzerState*, path: byte*, result: AnalyzerRe
     # During record, write results to the record file
     if state.record_file != NULL:
         assert strstr(path, "\n") == NULL  # come on... why would someone name a file like this?
+        assert strstr(path, " --> ") == NULL  # come on... why would someone name a file like this?
         assert strstr(result.error, "\n") == NULL
 
         if result.ok:
