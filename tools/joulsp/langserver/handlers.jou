@@ -99,9 +99,6 @@ def handle_textDocument_didOpen(state: LangserverState*, params_json: byte*) -> 
     if file.is_open_in_editor:
         # Buggy editor like porcupine before this bug was fixed in it
         langserver_warning("received textDocument/didOpen for a file that is already open")
-        # Set file content to empty, will update with didChange soon
-        set_analyzer_file_content(&state.analyzer_state, file, Slice[byte]{})
-        return
     file.is_open_in_editor = True
 
     # TODO(Jou): what if file contains '\0' byte? Ideally there would be a
@@ -131,6 +128,8 @@ def handle_textDocument_didChange(state: LangserverState*, params_json: byte*) -
         langserver_warning("received textDocument/didChange for a file that isn't open in the editor")
         return
 
+    assert file.read_result.ok
+
     for j = json_array_first(json_get(params_json, "contentChanges")); j != NULL; j = json_array_next(j):
         start_lsp_pos = LspPosition{
             line = json_to_int(json_get(json_get(json_get(j, "range"), "start"), "line"), -1),
@@ -154,9 +153,8 @@ def handle_textDocument_didChange(state: LangserverState*, params_json: byte*) -
         if text == NULL:
             langserver_fail("failed to get text from textDocument/didChange event")
 
-        old_content_slice = Slice[byte]{ptr = file.content, len = file.size as intnative}
-        start = lsp_position_to_byte_offset(old_content_slice, start_lsp_pos)
-        end = lsp_position_to_byte_offset(old_content_slice, end_lsp_pos)
+        start = lsp_position_to_byte_offset(list_to_slice(file.read_result.content), start_lsp_pos)
+        end = lsp_position_to_byte_offset(list_to_slice(file.read_result.content), end_lsp_pos)
 
         apply_change_to_analyzer_file_content(
             &state.analyzer_state,
@@ -187,10 +185,7 @@ def handle_textDocument_didClose(state: LangserverState*, params_json: byte*) ->
 
     # Read it from disk next time it's needed
     file.is_open_in_editor = False
-    file.size = -1
-    assert file.mtime_ns == -1
-    assert file.error == NULL
-    file.content = NULL
+    forget_analyzer_file_content(file)
 
     # Unpublish diagnostics, so that things like vscode errors pane don't show
     # old errors forever even after the file is no longer exists

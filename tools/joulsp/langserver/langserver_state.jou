@@ -2,13 +2,37 @@ import "stdlib/io.jou"
 import "stdlib/list.jou"
 import "stdlib/json.jou"
 
+import "../allocator.jou"
 import "../analyzer/analyzer_state.jou"
+
+
+@public
+enum LangserverFSEventKind:
+    Stat
+    Read
+
+# Represents what the langserver did on a previous run that was recorded to a
+# file. We are now replaying that file to reproduce a bug.
+@public
+class LangserverFSEvent:
+    kind: LangserverFSEventKind
+    path: byte*
+
+    ok: bool
+    size: int64
+    union:
+        mtime: int64    # only for "stat"
+        content: byte*  # only for "read"
+    error: byte[512]
 
 
 @public
 class LangserverState:
     record_file: FILE*
     replay_file: FILE*
+
+    replay_fs_events_allocator: Allocator
+    replay_fs_events: Slice[LangserverFSEvent]
 
     # Used to accumulate input bytes until they form complete jsonrpc messages
     input_accumulator: List[byte]

@@ -6,6 +6,28 @@ import "./diagnostics.jou"
 
 
 @public
+class AnalyzerStatResult:
+    ok: bool   # Could use -1 to denote error, but then AnalyzerStatResult{} would be a successful stat...
+    # TODO(Jou): some way to put size and mtime to same union field?
+    size: int64       # meaningful only if ok=True
+    mtime: int64      # meaningful only if ok=True
+    error: byte[512]  # meaningful only if ok=False, empty string means stat not attempted
+
+@public
+class AnalyzerReadResult:
+    ok: bool
+    content: List[byte] # meaningful only if ok=True
+    error: byte[512]    # meaningful only if ok=False, empty string means read not attempted
+
+    @public
+    @inline
+    def clear(self) -> None:
+        self.ok = False
+        self.content.len = 0  # preserve allocated memory
+        self.error = ""
+
+
+@public
 class AnalyzerFile:
     allocator: Allocator  # freed when the entire file is no longer needed
     path: byte*
@@ -13,27 +35,16 @@ class AnalyzerFile:
 
     # Used to .reset() the allocator before allocating content or error. The
     # allocator is used for them once the AnalyzerFile* is constructed.
+    #
+    # TODO: content and errors are no longer allocated with the same allocator.
+    #       Do we want to use this allocator for e.g. tokens and AST?
     allocator_checkpoint: intnative
 
     # Langserver remembers which files are open in the editor
     is_open_in_editor: bool
 
-    # Stat results, -1 means unknown.
-    #
-    # Can be known even if file content is not in memory. That is useful for
-    # embed_binary_file(), because we only need to know the array size.
-    size: int64
-    mtime_ns: int64
-
-    # NULL means unknown. You can't have error and content, but if you have
-    # neither, it means that reading the file hasn't been attempted yet.
-    error: byte*  # '\0' terminated, from statting or reading the file
-    content: byte*  # '\0' terminated but may contain '\0' bytes (check size)
-
-    # These are meaningful only when content != NULL. Hopefully the name is
-    # enough to remind you of that.
-    content_capacity: intnative  # how many bytes could be stored, at least size+1 because '\0'
-    content_hash: uint64[2]
+    stat_result: AnalyzerStatResult
+    read_result: AnalyzerReadResult
 
     # Allocated with analyze_allocator
     diagnostics: Slice[Diagnostic]
@@ -51,12 +62,23 @@ class AnalyzerState:
     debug_prints: bool
     windows_paths: bool
 
+    # Allocated with malloc()
+    stdlib_path: byte*
+
     files: List[AnalyzerFile*]
 
     # Resets at start of analyze().
     # Used for e.g. the final list of diagnostics returned from analyze()
     analyze_allocator: Allocator
 
-    # Used to ensure that langserver --replay does not depend on any other
-    # files than the file being replayed.
-    real_file_system_is_banned: bool
+    # These are for langserver --replay. It should read everything from the
+    # recorded reproducer file and nothing from the actual file system. If
+    # these are not set, actual file system IO will happen.
+    #
+    # TODO(Jou): allow giving names to funcptr parameters...
+    stat_func: funcptr(AnalyzerState*, byte*) -> AnalyzerStatResult  # (state, path) -> result
+    read_func: funcptr(
+        AnalyzerState*,
+        byte*,  # path
+        AnalyzerReadResult*,  # size and file content buffer are given here
+    ) -> None
