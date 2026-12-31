@@ -188,11 +188,12 @@ def rr_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatRes
         assert strstr(result.error, "\n") == NULL
         if result.ok:
             assert result.error[0] == '\0'
-            fprintf(state.record_file, "Sok %lld %lld %s\n", result.size, result.mtime, path)
+            fprintf(state.record_file, "STAT %s --> ok size=%lld mtime=%lld\n", path, result.size, result.mtime)
         else:
-            fprintf(state.record_file, "Serror %s\n%s\n", path, result.error)
-        # not needed, but this highlights nicely in 'less' command
-        fputc('\0', state.record_file)
+            assert result.size == 0
+            assert result.mtime == 0
+            fprintf(state.record_file, "STAT %s --> error\n%s\n", path, result.error)
+        fflush(state.record_file)  # make it available when this thing crashes
 
     return result
 
@@ -232,21 +233,22 @@ def rr_read_func(analyzer_state: AnalyzerState*, path: byte*, result: AnalyzerRe
     if state.record_file != NULL:
         assert strstr(path, "\n") == NULL  # come on... why would someone name a file like this?
         assert strstr(result.error, "\n") == NULL
+
         if result.ok:
             assert result.error[0] == '\0'
-            fprintf(state.record_file, "Rok %zd %s\n", result.content.len, path)
-            fwrite(result.content.ptr, 1, result.content.len, state.record_file)  # may contain '\0'
+            fprintf(state.record_file, "READ(%s) %zd bytes --> ok\n", path, result.content.len)
+            fwrite(result.content.ptr, 1, result.content.len, state.record_file)
+            fputc('\n', state.record_file)
         else:
-            fprintf(state.record_file, "Rerror %zd %s\n%s\n", result.content.len, path, result.error)
-        # not needed, but this highlights nicely in 'less' command
-        fputc('\0', state.record_file)
+            fprintf(state.record_file, "READ(%s) %zd bytes --> error\n%s\n", path, result.content.len, result.error)
+        fflush(state.record_file)  # make it available when this thing crashes
 
 
 @public
 def init_record_and_replay(state: LangserverState*) -> None:
     # Primeagen says, always add a version number, sure lets do it i guess
     # Update: He was right, I wanted to add a thing :)
-    file_format_header = "joulsp replay v3\n"
+    file_format_header: byte[50] = "joulsp replay v3\n"
 
     if state.replay_file != NULL:
         big_buffer[0] = '\0'
@@ -261,7 +263,12 @@ def init_record_and_replay(state: LangserverState*) -> None:
         state.analyzer_state.stdlib_path = json_to_string(json_get(big_buffer, "stdlib"))
 
     if state.record_file != NULL:
+        ++*strstr(file_format_header,"3")  # TODO: delete
+        strstr(file_format_header,"\n")[0]='\0'  # TODO: delete
+
         fputs(file_format_header, state.record_file)
+        fputc('\0', state.record_file)  # prevent e.g. git from treating it as text file and messing up line endings
+
         jb = JSONBuilder{}
         jb.begin_object()
         jb.key("windows").boolean(state.analyzer_state.windows_paths)
@@ -279,7 +286,7 @@ def init_record_and_replay(state: LangserverState*) -> None:
 @public
 def record_input(state: LangserverState*, input: Slice[byte]) -> None:
     assert state.record_file != NULL
-    fputc('I', state.record_file)
+    fprintf(state.record_file, "INPUT %zd bytes\n", input.len)
     fwrite(input.ptr, 1, input.len, state.record_file)
-    fputc('\0', state.record_file)
+    fputc('\n', state.record_file)
     fflush(state.record_file)  # make input available when this thing crashes
