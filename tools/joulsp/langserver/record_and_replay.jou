@@ -49,6 +49,11 @@ def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bo
     c = fgetc(state.replay_file)
     assert c == '\n'
 
+    # When handling an input from the replay file, only look at file system
+    # events that happened while recording the handling of that input.
+    state.replay_fs_events_allocator.reset(0)
+    state.replay_fs_events = Slice[Slice[byte]]{}
+
     # TODO(Jou): if seeking was a thing, that might be simpler than this
     while read_or_stat_coming_up(state.replay_file):
         fgets_ret = fgets(big_buffer, sizeof(big_buffer), state.replay_file)
