@@ -69,11 +69,12 @@ def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bo
             ret = sscanf(close_paren, ") %d bytes", &n)
             assert ret == 1
             assert n >= 0
-            n++  # also read the trailing newline after file content
             while n --> 0:
                 c = fgetc(state.replay_file)
                 assert c != EOF
                 ev.append(&state.replay_fs_events_allocator, c as byte)
+            c = fgetc(state.replay_file)
+            assert c == '\n'
 
         # make sure it's safe to treat these as strings
         ev.append(&state.replay_fs_events_allocator, '\0')
@@ -156,7 +157,7 @@ def rr_read_func(analyzer_state: AnalyzerState*, path: byte*, result: AnalyzerRe
         for ev = state.replay_fs_events.ptr; ev < state.replay_fs_events.end(); ev++:
             if starts_with(ev.ptr, big_buffer):
                 p = &ev.ptr[strlen(big_buffer)]
-                if starts_with(p, "ok\n") and ev.len == strlen(big_buffer) + 3 + result.content.len + 1:
+                if starts_with(p, "ok\n") and ev.len == strlen(big_buffer) + 3 + result.content.len:
                     result.ok = True
                     memcpy(result.content.ptr, &p[3], result.content.len)
                 else:
