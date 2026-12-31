@@ -25,6 +25,14 @@ def next_word(s: byte*) -> byte*:
 # TODO(Jou): stdlib?
 declare ungetc(c: int, file: FILE*) -> int
 
+def read_or_stat_coming_up(f: FILE*) -> bool:
+    c = fgetc(f)
+    assert c == EOF or c == 'I' or c == 'R' or c == 'S'  # INPUT, READ, STAT
+    if c != EOF:
+        ungetc(c, f)
+    return c == 'R' or c == 'S'
+
+
 # Returns False on EOF
 @public
 def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bool:
