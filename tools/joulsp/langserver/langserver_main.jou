@@ -3,16 +3,17 @@ import "stdlib/json.jou"
 import "stdlib/assert.jou"
 import "stdlib/intnative.jou"
 import "stdlib/list.jou"
-import "stdlib/ascii.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
-import "stdlib/errno.jou"
+import "stdlib/fs.jou"
+import "stdlib/process.jou"
 
 import "../allocator.jou"
 import "../analyzer/analyzer_state.jou"
 import "../analyzer/analyzer_main.jou"
 import "../analyzer/files.jou"
 import "../big_buffer.jou"
+import "./record_and_replay.jou"
 import "./fail.jou"
 import "./lsp_enums.jou"
 import "./handlers.jou"
@@ -21,6 +22,64 @@ import "./langserver_state.jou"
 import "./stdin_and_stdout.jou"
 import "./lsp_position.jou"
 import "./uri.jou"
+
+
+# TODO: copy/pasta from compiler!!! stdlib?
+declare dirname(path: byte*) -> byte*
+
+# TODO: copy/pasta from compiler!!!
+@public
+def file_exists(path: byte*) -> bool:
+    f = fopen(path, "r")
+    if f == NULL:
+        return False
+    else:
+        fclose(f)
+        return True
+
+# TODO: copy/pasta from compiler !!!
+def find_stdlib() -> byte*:
+    checked: byte*[3]
+    memset(&checked, 0, sizeof(checked))
+
+    exedir = find_current_executable()
+    if exedir == NULL:
+        fprintf(get_stderr(), "error: cannot locate the currently running Jou compiler executable\n")
+        exit(1)
+
+    while WINDOWS and strstr(exedir, "\\") != NULL:
+        *strstr(exedir, "\\") = '/'
+
+    for i = 0; i < array_count(checked); i++:
+        tmp = strdup(dirname(exedir))
+        free(exedir)
+        exedir = tmp
+
+        if strlen(exedir) <= 3:
+            # give up, seems like we reached root of file system (e.g. "C:/" or "/")
+            break
+
+        path: byte*
+        asprintf(&path, "%s/stdlib", exedir)
+
+        iojou: byte*
+        asprintf(&iojou, "%s/io.jou", path)
+        exists = file_exists(iojou)
+        free(iojou)
+
+        if exists:
+            for k = 0; k < i; k++:
+                free(checked[k])
+            free(exedir)
+            return path
+
+        checked[i] = path
+
+    # TODO: test this
+    fprintf(get_stderr(), "error: cannot find the Jou standard library in any of the following locations:\n")
+    for i = 0; i < array_count(checked) and checked[i] != NULL; i++:
+        fprintf(get_stderr(), "  %s\n", checked[i])
+    exit(1)
 
 
 # TODO: don't republish if file already has the same diagnostics (use hash)
@@ -33,12 +92,11 @@ def publish_diagnostics(state: LangserverState*) -> None:
             continue
 
         # TODO: not quite right?
-        if file.content == NULL:
+        if not file.read_result.ok:
             continue
-        content_slice = Slice[byte]{ptr = file.content, len = file.size as intnative}
 
         checkpoint = allocator.bytes_allocated
-        lineno_table = build_lineno_table(allocator, content_slice)
+        lineno_table = build_lineno_table(allocator, list_to_slice(file.read_result.content))
 
         begin_jsonrpc_message(state)
         state.out.key("method").string("textDocument/publishDiagnostics")
@@ -49,8 +107,8 @@ def publish_diagnostics(state: LangserverState*) -> None:
         state.out.key("diagnostics").begin_array()
 
         for diag = file.diagnostics.ptr; diag < file.diagnostics.end(); diag++:
-            lsp_start_pos = byte_offset_to_lsp_position(content_slice, lineno_table, diag.start_offset)
-            lsp_end_pos = byte_offset_to_lsp_position(content_slice, lineno_table, diag.end_offset)
+            lsp_start_pos = byte_offset_to_lsp_position(list_to_slice(file.read_result.content), lineno_table, diag.start_offset)
+            lsp_end_pos = byte_offset_to_lsp_position(list_to_slice(file.read_result.content), lineno_table, diag.end_offset)
 
             state.out.begin_object()
 
@@ -78,84 +136,18 @@ def publish_diagnostics(state: LangserverState*) -> None:
         allocator.reset(checkpoint)
 
 
-# If you shrink this, existing files created with --record will no longer work.
-#global input_buf: byte[3]  # slow, but catches some bugs during development
-global input_buf: byte[4096]
-
-def get_input(state: LangserverState*) -> byte*:
+# Returns False on EOF
+def get_input_to_accumulator(state: LangserverState*) -> bool:
     if state.replay_file == NULL:
-        if not read_from_stdin(input_buf, sizeof(input_buf)):
-            return NULL
-        return input_buf
-
-    while True:
-        op_byte = fgetc(state.replay_file)
-        match op_byte:
-            case EOF:
-                if ferror(state.replay_file) != 0:
-                    langserver_fail_with_errno("reading replay file failed", get_errno())
-                return NULL
-
-            case 'I':
-                # Input chunk that came from stdin on previous run
-                i = 0
-                while True:
-                    c = fgetc(state.replay_file)
-                    if c == EOF:
-                        langserver_fail("reading input from replay file failed")
-                    if i == array_count(input_buf):
-                        langserver_fail("input string in replay file is too long")
-                    input_buf[i++] = c as byte
-                    # Stop after we copy zero byte
-                    if c == '\0':
-                        break
-
-                # TODO: Populate VFS with file contents as long as there's 'F' or 'S' entry in file
-                #       (use ungetc() if no EOF after last file)
-                #       declare ungetc(c: int, stream: FILE*) -> int
-                #       S = stat result
-                #       F = file content (can only appear after corresponding 'S')
-                #
-                # TODO: hook up something to fill these in, callback func?
-                return input_buf
-
-            case _:
-                if is_ascii_letter(op_byte as byte) or is_ascii_digit(op_byte as byte):
-                    snprintf(big_buffer, sizeof(big_buffer), "replay file contains unknown op byte '%c'", op_byte)
-                else:
-                    snprintf(big_buffer, sizeof(big_buffer), "replay file contains unknown op byte 0x%02x", op_byte)
-                langserver_fail(big_buffer)
-
-
-def init_record_and_replay(state: LangserverState*) -> None:
-    # Primeagen says, always add a version number, sure lets do it i guess
-    # Update: He was right, I wanted to add a thing :)
-    file_format_header = "joulsp replay v2\n"
-
-    if state.replay_file != NULL:
-        big_buffer[0] = '\0'
-        fgets(big_buffer, sizeof(big_buffer), state.replay_file)
-        if strcmp(big_buffer, file_format_header) != 0:
-            langserver_fail("unsupported file format in replay file")
-
-        big_buffer[0] = '\0'
-        fgets(big_buffer, sizeof(big_buffer), state.replay_file)
-        flags = split_by_ascii_whitespace(big_buffer)
-        for f = flags.ptr; f < flags.end(); f++:
-            match *f with strcmp:
-                case "windows=1":
-                    state.analyzer_state.windows_paths = True
-                case "windows=0":
-                    state.analyzer_state.windows_paths = False
-                case _:
-                    langserver_fail("unknown flag in replay file")
-        free(flags.ptr)
-
-        state.analyzer_state.real_file_system_is_banned = True
-
-    if state.record_file != NULL:
-        fputs(file_format_header, state.record_file)
-        fprintf(state.record_file, "windows=%d\n", state.analyzer_state.windows_paths)
+        size = 4096
+        state.input_accumulator.grow(state.input_accumulator.len + size)
+        if not read_from_stdin(state.input_accumulator.end(), size):
+            # EOF
+            return False
+        state.input_accumulator.len += strlen(state.input_accumulator.end())
+        return True
+    else:
+        return read_input_from_replay_file(state, &state.input_accumulator)
 
 
 def consume_input(state: LangserverState*) -> None:
@@ -210,13 +202,14 @@ def langserver(record_file: FILE*, replay_file: FILE*, debug_prints: bool) -> in
             mode = AnalyzerMode.Langserver,
             windows_paths = WINDOWS,
             debug_prints = debug_prints,
+            stdlib_path = find_stdlib(),
         },
     }
     init_record_and_replay(&state)
 
     while True:
-        input = get_input(&state)
-        if input == NULL:
+        old_len = state.input_accumulator.len
+        if not get_input_to_accumulator(&state):
             # End Of File (EOF)
             #
             # For some reason I don't understand, whoever designed langserver
@@ -230,10 +223,14 @@ def langserver(record_file: FILE*, replay_file: FILE*, debug_prints: bool) -> in
                 return 0
             langserver_fail("stdin was closed")
 
+        assert state.input_accumulator.len > old_len
         if state.record_file != NULL:
-            fputc('I', state.record_file)
-            fwrite(input, 1, strlen(input) + 1, state.record_file)  # includes '\0' to indicate where it ends
-            fflush(state.record_file)  # make input available when this thing crashes
+            record_input(
+                &state,
+                Slice[byte]{
+                    ptr = &state.input_accumulator.ptr[old_len],
+                    len = state.input_accumulator.len - old_len,
+                }
+            )
 
-        state.input_accumulator.extend_from_ptr(input, strlen(input))
         consume_input(&state)

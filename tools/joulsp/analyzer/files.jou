@@ -8,10 +8,19 @@ import "stdlib/list.jou"
 import "stdlib/errno.jou"
 
 import "../allocator.jou"
-import "../big_buffer.jou"
-import "../hash.jou"
 import "./analyzer_state.jou"
 import "./stat.jou"
+
+
+# This simplifies a lot of things. For example, int is big enough for byte
+# offsets or line numbers.
+#
+# Files bigger than this can be statted but not read into memory.
+#
+# TODO: what if the editor feeds big file contents to langserver, either at
+#       once or one edit at a time?
+@public
+const MAX_FILE_SIZE: int = 1_000_000_000
 
 
 @inline
@@ -68,7 +77,7 @@ def find_or_create_analyzer_file(state: AnalyzerState*, path: byte*) -> Analyzer
     # Allocate the file with its own allocator
     temp = Allocator{}
     file: AnalyzerFile* = temp.alloc(sizeof(*file))
-    *file = AnalyzerFile{allocator = temp, size = -1, mtime_ns = -1, is_jou_file = ends_with_ignore_case(path, ".jou")}
+    *file = AnalyzerFile{allocator = temp, is_jou_file = ends_with_ignore_case(path, ".jou")}
     # After this point, the allocator must be accessed through file.allocator.
 
     file.path = file.allocator.strdup(path)
@@ -81,99 +90,92 @@ def find_or_create_analyzer_file(state: AnalyzerState*, path: byte*) -> Analyzer
     return file
 
 
-# On success: sets size and mtime, returns NULL
-# On error: returns error message string
-def simple_stat(state: AnalyzerState*, path: byte*, size: int64*, mtime_ns: int64*) -> byte*:
-    error: byte* = NULL
-
+@public
+def analyzer_default_stat_func(state: AnalyzerState*, path: byte*) -> AnalyzerStatResult:
     st: Stat
     if stat(path, &st) == 0:
-        *size = st.st_size
-        *mtime_ns = st.st_mtim_sec * (1_000_000_000 as int64) + st.st_mtim_nsec
-    else:
-        error = strerror(get_errno())
+        return AnalyzerStatResult{ok = True, size = st.st_size, mtime = st.st_mtim_sec * (1_000_000_000 as int64) + st.st_mtim_nsec}
 
-    if state.debug_prints:
-        if error == NULL:
-            # Don't print modified time, that would mess up tests
-            fprintf(get_stderr(), "stat \"%s\" --> success, %lld bytes\n", path, *size)
-        else:
-            fprintf(get_stderr(), "stat \"%s\" --> %s\n", path, error)
-        fflush(get_stderr())
+    # TODO: tests currently rely on windows behaving weirdly
+#    if WINDOWS:
+#        # TODO: don't wrap stuff into stat() so that we can make good error message
+#        return AnalyzerStatResult{error = "GetFileAttributesExW() failed"}
+#    else:
 
-    return error
+    result = AnalyzerStatResult{}
+    snprintf(result.error, sizeof(result.error), "%s", strerror(get_errno()))
+    return result
+
+@public
+def analyzer_default_read_func(state: AnalyzerState*, path: byte*, result: AnalyzerReadResult*) -> None:
+    assert result.content.ptr != NULL
+
+    f = fopen(path, "rb")
+    if f == NULL:
+        result.ok = False
+        snprintf(result.error, sizeof(result.error), "%s", strerror(get_errno()))
+        return
+
+    result.ok = True
+
+    pos = 0
+    while pos < result.content.len:
+        n = fread(&result.content.ptr[pos], 1, result.content.len - pos, f)
+        if n == 0:
+            result.ok = False
+            if ferror(f) == 0:
+                # Handle race condition: file can get smaller between stat() and reading
+                result.error = "file shrunk while reading it"
+            else:
+                snprintf(result.error, sizeof(result.error), "%s", strerror(get_errno()))
+            fclose(f)
+            return
+        pos += n as int
+
+    # Handle race condition: file can get bigger between stat() and reading
+    if result.ok and fgetc(f) != EOF:
+        result.ok = False
+        result.error = "file grew while reading it"
+
+    fclose(f)
+
 
 # Ensure the file has error or stats. By stats, I mean size and mtime.
 @public
 def stat_analyzer_file(state: AnalyzerState*, file: AnalyzerFile*) -> None:
-    if file.error != NULL or (file.size != -1 and file.mtime_ns != -1):
+    if file.stat_result.ok or file.stat_result.error[0] != '\0':
+        # already statted before
         return
 
-    assert not state.real_file_system_is_banned  # real file input should never happen during langserver --replay
-    assert file.content == NULL  # if content is known, stat results are also known
+    # TODO: what stats should files in the editor have?
+    assert not file.is_open_in_editor
 
-    size: int64 = -1
-    mtime_ns: int64 = -1
-    error: byte* = simple_stat(state, file.path, &size, &mtime_ns)
+    # If reading has been attempted, we should have attempted stat first.
+    assert not file.read_result.ok
+    assert file.read_result.error[0] == '\0'
 
-    if error == NULL:
-        assert size >= 0
-        assert mtime_ns >= 0
-        file.size = size
-        file.mtime_ns = mtime_ns
-    else:
-        file.allocator.reset(file.allocator_checkpoint)
-        file.error = file.allocator.strdup(error)
-        file.size = -1
-        file.mtime_ns = -1
+    if state.stat_func == NULL:
+        state.stat_func = analyzer_default_stat_func
+    file.stat_result = state.stat_func(state, file.path)
 
-
-# On success: sets size and mtime, returns NULL
-# On error: returns error message string
-def read_file(state: AnalyzerState*, path: byte*, out: byte*, size: intnative) -> byte*:
-    error: byte* = NULL
-
-    f = fopen(path, "rb")
-    if f == NULL:
-        error = strerror(get_errno())
-    else:
-        pos: intnative = 0
-        while pos < size:
-            n = fread(&out[pos], 1, size - pos, f)
-            if n == 0:
-                if ferror(f) == 0:
-                    # Handle race condition: file can get smaller between stat() and reading
-                    error = "file shrunk while reading it"
-                else:
-                    error = strerror(get_errno())
-                break
-            pos += n
-
-        # Handle race condition: file can get bigger between stat() and reading
-        if error == NULL and fgetc(f) != EOF:
-            error = "file grew while reading it"
-
-        fclose(f)
+    assert file.stat_result.ok or file.stat_result.error[0] != '\0'
 
     if state.debug_prints:
-        fprintf(
-            get_stderr(),
-            "read file \"%s\" (%zd bytes) --> %s\n",
-            path,
-            size,
-            "success" if error == NULL else error,
-        )
+        if file.stat_result.ok:
+            fprintf(get_stderr(), "stat \"%s\" --> success, %lld bytes\n", file.path, file.stat_result.size)
+        else:
+            fprintf(get_stderr(), "stat \"%s\" --> %s\n", file.path, file.stat_result.error)
         fflush(get_stderr())
 
-    return error
 
 # Ensure the file has error or content
 @public
 def read_analyzer_file(state: AnalyzerState*, file: AnalyzerFile*) -> None:
-    if file.content != NULL or file.error != NULL:
+    if file.read_result.ok or file.read_result.error[0] != '\0':
+        # we already read it before
         return
 
-    assert not state.real_file_system_is_banned  # real file input should never happen during langserver --replay
+    # Files open in the editor always pretend that reading them succeeded
     assert not file.is_open_in_editor
 
     # Stat it before we try to read it, so that
@@ -184,22 +186,46 @@ def read_analyzer_file(state: AnalyzerState*, file: AnalyzerFile*) -> None:
     # wrong, which causes the file to be read again next time. That's fine.
     # When reading, we can also check whether the given file size is correct.
     stat_analyzer_file(state, file)
-    if file.error != NULL:
+    if not file.stat_result.ok:
+        # Just pass the same error along
+        file.read_result.ok = False
+        file.read_result.error = file.stat_result.error
         return
 
-    file.content_capacity = (file.size as intnative) + 1  # room for '\0'
-    file.allocator.reset(file.allocator_checkpoint)
-    file.content = file.allocator.alloc(file.content_capacity)
+    if file.stat_result.size > MAX_FILE_SIZE:
+        file.read_result.ok = False
+        file.read_result.error = "file is too big"
+        return
 
-    error = read_file(state, file.path, file.content, file.size as intnative)
-    if error == NULL:
-        file.content[file.size] = '\0'
-        file.content_hash = hash(file.content, file.size as intnative)
-    else:
-        # Store error
-        file.allocator.reset(file.allocator_checkpoint)
-        file.error = file.allocator.strdup(error)
-        file.content = NULL
+    file.read_result.clear()
+    file.read_result.content.grow(file.stat_result.size as intnative)
+    file.read_result.content.len = file.stat_result.size as intnative
+
+    old_list: List[byte] = file.read_result.content
+    if state.read_func == NULL:
+        state.read_func = analyzer_default_read_func
+    state.read_func(state, file.path, &file.read_result)
+
+    # If this fails, read_func() throws away the pointer to allocated memory,
+    # and that would cause a memory leak.
+    assert memcmp(&file.read_result.content, &old_list, sizeof(old_list)) == 0
+
+    assert file.read_result.ok or file.read_result.error[0] != '\0'
+
+    if state.debug_prints:
+        fprintf(
+            get_stderr(),
+            "read file \"%s\" (%lld bytes) --> %s\n",
+            file.path,
+            file.stat_result.size,
+            "success" if file.read_result.ok else file.read_result.error,
+        )
+        fflush(get_stderr())
+
+    if file.read_result.ok:
+        # make sure it ends with '\0'
+        file.read_result.content.append('\0')
+        file.read_result.content.pop()
 
 
 @public
@@ -210,61 +236,49 @@ def invalidate_analyzer_files_changed_on_disk(state: AnalyzerState*) -> None:
         if file.is_open_in_editor:
             continue
 
-        if file.content == NULL:
-            # Don't keep around old stat results or errors
-            file.size = -1
-            file.mtime_ns = -1
-            file.error = NULL
+        old_stat_result = file.stat_result
+        old_read_result = file.read_result
+        file.stat_result = AnalyzerStatResult{}
+        file.read_result.clear()
 
-        else:
-            # We always stat before reading
-            assert file.size != -1
-            assert file.mtime_ns != -1
-            assert file.error == NULL
-
-            # We could call stat_analyzer_file(), but then we would need to grab
-            # file content and stat results to local variables, and temporarily set
-            # them to unknown. It's easier not to.
-            size, mtime_ns: int64
-            error = simple_stat(state, file.path, &size, &mtime_ns)
-
-            if error != NULL:
-                # Store error
-                file.allocator.reset(file.allocator_checkpoint)
-                file.error = file.allocator.strdup(error)
-                file.content = NULL
-                file.size = -1
-                file.mtime_ns = -1
-            elif size != file.size or mtime_ns != file.mtime_ns:
-                # Content may have changed, invalidate it. We will read it
-                # later if we need it.
-                file.content = NULL
-                file.size = size
-                file.mtime_ns = mtime_ns
+        # The one case where keeping around old results makes sense is when we
+        # have gotten a successful read result before, and the stats haven't
+        # changed.
+        if old_read_result.ok:
+            assert old_stat_result.ok  # We always stat before reading
+            stat_analyzer_file(state, file)
+            if memcmp(&file.stat_result, &old_stat_result, sizeof(old_stat_result)) == 0:
+                file.read_result = old_read_result
 
 
 # After calling this, file won't be read from disk again.
-# To undo this and read file from disk when needed, set expires_ns to zero.
 @public
 def set_analyzer_file_content(state: AnalyzerState*, file: AnalyzerFile*, content: Slice[byte]) -> None:
+    assert file.is_open_in_editor
     assert content.len >= 0
+    assert content.len <= MAX_FILE_SIZE  # TODO
 
-    file.size = content.len
-    file.mtime_ns = -1
-    file.error = NULL
+    file.stat_result = AnalyzerStatResult{ok = True, size = content.len}
+    # Preserve allocated memory in read_result
+    file.read_result.ok = True
+    file.read_result.content.len = 0
+    file.read_result.content.extend_from_ptr(content.ptr, content.len)
 
-    file.content_capacity = 2*(content.len + 1)  # room for '\0', won't need to reallocate soon
-    file.allocator.reset(file.allocator_checkpoint)
-    file.content = file.allocator.alloc(file.content_capacity)
-
-    memcpy(file.content, content.ptr, content.len)
-
-    file.content[file.size] = '\0'
-    file.content_hash = hash(file.content, file.size as intnative)
+    # make sure it ends with '\0'
+    file.read_result.content.append('\0')
+    file.read_result.content.pop()
 
     if state.debug_prints:
-        fprintf(get_stderr(), "set file content of \"%s\" to %lld bytes\n", file.path, file.size)
+        fprintf(get_stderr(), "set file content of \"%s\" to %zd bytes\n", file.path, content.len)
         fflush(get_stderr())
+
+
+# Undoes setting the file content, so that it will come from disk in the future
+@public
+def forget_analyzer_file_content(file: AnalyzerFile*) -> None:
+    assert not file.is_open_in_editor
+    file.stat_result = AnalyzerStatResult{}
+    file.read_result.clear()
 
 
 @public
@@ -275,62 +289,41 @@ def apply_change_to_analyzer_file_content(
     old_len: intnative,
     new: Slice[byte],
 ) -> None:
+    assert file.is_open_in_editor
+    assert file.read_result.ok
+    assert file.read_result.content.ptr != NULL
+    assert file.read_result.content.end()[0] == '\0'
+
     assert old_len >= 0
     assert new.len >= 0
     assert offset >= 0
-    assert offset + old_len <= file.size
+    assert offset + old_len <= file.read_result.content.len
 
-    assert file.is_open_in_editor
-    assert file.size >= 0
-    assert file.mtime_ns == -1
-    assert file.error == NULL
-    assert file.content != NULL
-    assert file.content[file.size] == '\0'
-    assert file.content_capacity >= file.size + 1
+    old_size: intnative = file.read_result.content.len
+    new_size: intnative = old_size - old_len + new.len
+    assert old_size <= MAX_FILE_SIZE
+    assert new_size <= MAX_FILE_SIZE  # TODO
 
-    old_size: int64 = file.size
-    new_size: int64 = file.size - old_len + new.len
-
-    if new_size + 1 > file.content_capacity:
-        assert new_size > old_size
-        assert new.len > old_len
-
-        # Grow it while preserving file content
-        #
-        # The allocator is awkward here, because we must reset it, which
-        # makes the previous allocation invalid.
-        if old_size + 1 <= sizeof(big_buffer):
-            temp_buf = &big_buffer[0]
-        else:
-            temp_buf = malloc((old_size as intnative) + 1)
-            assert temp_buf != NULL
-
-        memcpy(temp_buf, file.content, (old_size as intnative) + 1)  # +1 to preserve '\0'
-
-        file.content_capacity = 2*((new_size as intnative) + 1)
-        file.allocator.reset(file.allocator_checkpoint)
-        file.content = file.allocator.alloc(file.content_capacity)
-
-        memcpy(file.content, temp_buf, (old_size as intnative) + 1)
-        if temp_buf != &big_buffer[0]:
-            free(temp_buf)
+    file.read_result.content.grow(new_size)
+    file.read_result.content.len = new_size
 
     # Move everything after the changing part
     memmove(
-        &file.content[offset + new.len],
-        &file.content[offset + old_len],
-        (old_size as intnative) - (offset + old_len) + 1,  # +1 to preserve '\0'
+        &file.read_result.content.ptr[offset + new.len],
+        &file.read_result.content.ptr[offset + old_len],
+        old_size - (offset + old_len),
     )
 
     # Put new data to its place
-    memcpy(&file.content[offset], new.ptr, new.len)
+    memcpy(&file.read_result.content.ptr[offset], new.ptr, new.len)
 
-    file.size = new_size
-    file.content_hash = hash(file.content, file.size as intnative)
+    # make sure it ends with '\0'
+    file.read_result.content.append('\0')
+    file.read_result.content.pop()
 
     if state.debug_prints:
-        fprintf(get_stderr(), "applied change to file \"%s\" (%lld bytes -> %lld bytes)\n", file.path, old_size, new_size)
-        if file.size < 100:
+        fprintf(get_stderr(), "applied change to file \"%s\" (%zd bytes -> %zd bytes)\n", file.path, old_size, new_size)
+        if file.read_result.content.len < 100:
             fprintf(get_stderr(), "--- begin slice ---\n%.*s\n--- end slice ---\n", new.len as int, new.ptr)
-            fprintf(get_stderr(), "--- begin file content ---\n%s\n--- end file content ---\n", file.content)
+            fprintf(get_stderr(), "--- begin file content ---\n%s\n--- end file content ---\n", file.read_result.content.ptr)
         fflush(get_stderr())
