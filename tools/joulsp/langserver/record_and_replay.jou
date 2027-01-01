@@ -46,8 +46,10 @@ def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bo
     assert ret == n
     out.len += n
 
-    c = fgetc(state.replay_file)
-    assert c == '\n'
+    end = "\nEND OF INPUT\n"
+    ret = fread(big_buffer, 1, strlen(end), state.replay_file)
+    assert ret == strlen(end)
+    assert starts_with(big_buffer, end)
 
     # When handling an input from the replay file, only look at file system
     # events that happened while recording the handling of that input.
@@ -78,8 +80,10 @@ def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bo
                 c = fgetc(state.replay_file)
                 assert c != EOF
                 ev.append(&state.replay_fs_events_allocator, c as byte)
-            c = fgetc(state.replay_file)
-            assert c == '\n'
+            end = "\nEND OF READ\n"
+            ret = fread(big_buffer, 1, strlen(end), state.replay_file)
+            assert ret == strlen(end)
+            assert starts_with(big_buffer, end)
 
         # make sure it's safe to treat these as strings
         ev.append(&state.replay_fs_events_allocator, '\0')
@@ -194,7 +198,10 @@ def rr_read_func(analyzer_state: AnalyzerState*, path: byte*, result: AnalyzerRe
             assert result.error[0] == '\0'
             fprintf(state.record_file, "READ(%s) %zd bytes --> ok\n", path, result.content.len)
             fwrite(result.content.ptr, 1, result.content.len, state.record_file)
-            fputc('\n', state.record_file)
+            # File content may contain this end marker, and it's not really
+            # used, because the file size is known. It's there only to make the
+            # replay files more human-readable.
+            fprintf(state.record_file, "\nEND OF READ\n")
         else:
             fprintf(state.record_file, "READ(%s) %zd bytes --> error\n%s\n", path, result.content.len, result.error)
         fflush(state.record_file)  # make it available when this thing crashes
@@ -245,5 +252,5 @@ def record_input(state: LangserverState*, input: Slice[byte]) -> None:
     assert state.record_file != NULL
     fprintf(state.record_file, "INPUT %zd bytes\n", input.len)
     fwrite(input.ptr, 1, input.len, state.record_file)
-    fputc('\n', state.record_file)
+    fprintf(state.record_file, "\nEND OF INPUT\n")
     fflush(state.record_file)  # make input available when this thing crashes
