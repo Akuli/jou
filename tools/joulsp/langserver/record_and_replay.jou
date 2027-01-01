@@ -3,7 +3,6 @@ import "stdlib/json.jou"
 import "stdlib/assert.jou"
 import "stdlib/intnative.jou"
 import "stdlib/list.jou"
-import "stdlib/ascii.jou"
 import "stdlib/io.jou"
 import "stdlib/str.jou"
 import "stdlib/errno.jou"
@@ -17,131 +16,89 @@ import "./fail.jou"
 import "./langserver_state.jou"
 
 
-def next_word(s: byte*) -> byte*:
-    s = &s[strcspn(s, " ")]
-    s = &s[strspn(s, " ")]
-    return s
-
 # TODO(Jou): stdlib?
 declare ungetc(c: int, file: FILE*) -> int
+
+def read_or_stat_coming_up(f: FILE*) -> bool:
+    c = fgetc(f)
+    assert c == EOF or c == 'I' or c == 'R' or c == 'S'  # INPUT, READ, STAT
+    if c != EOF:
+        ungetc(c, f)
+    return c == 'R' or c == 'S'
+
 
 # Returns False on EOF
 @public
 def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bool:
     assert state.replay_file != NULL
 
-    # Read 'I' byte which means start of input
-    op_byte = fgetc(state.replay_file)
-    if op_byte == EOF:
+    if fgets(big_buffer, sizeof(big_buffer), state.replay_file) == NULL:
         if ferror(state.replay_file) != 0:
             langserver_fail_with_errno("reading replay file failed", get_errno())
         return False  # EOF
 
-    if op_byte != 'I':
-        if is_ascii_letter(op_byte as byte) or is_ascii_digit(op_byte as byte):
-            snprintf(big_buffer, sizeof(big_buffer), "replay file contains unexpected op byte '%c'", op_byte)
-        else:
-            snprintf(big_buffer, sizeof(big_buffer), "replay file contains unexpected op byte 0x%02x", op_byte)
-        langserver_fail(big_buffer)
+    n: int
+    ret: intnative = sscanf(big_buffer, "INPUT %d bytes\n", &n)
+    assert ret == 1
 
-    # Read input
-    while True:
-        c = fgetc(state.replay_file)
-        match c:
-            case EOF:
-                langserver_fail("reading input from replay file failed")
-            case '\0':
-                break
-            case _:
-                out.append(c as byte)
+    out.grow(out.len + n)
+    ret = fread(out.end(), 1, n, state.replay_file)
+    assert ret == n
+    out.len += n
 
-    # Read FS events (file reads and stats)
+    end = "\nEND OF INPUT\n"
+    ret = fread(big_buffer, 1, strlen(end), state.replay_file)
+    assert ret == strlen(end)
+    assert starts_with(big_buffer, end)
 
+    # When handling an input from the replay file, only look at file system
+    # events that happened while recording the handling of that input.
     state.replay_fs_events_allocator.reset(0)
-    state.replay_fs_events = Slice[LangserverFSEvent]{}
+    state.replay_fs_events = Slice[Slice[byte]]{}
 
-    while True:
-        op_byte = fgetc(state.replay_file)
-        match op_byte:
-            case 'S':  # stat
-                ev = LangserverFSEvent{kind = LangserverFSEventKind.Stat}
+    # TODO(Jou): if seeking was a thing, that might be simpler than this
+    while read_or_stat_coming_up(state.replay_file):
+        fgets_ret = fgets(big_buffer, sizeof(big_buffer), state.replay_file)
+        assert fgets_ret != NULL
 
-                big_buffer[0] = '\0'
-                fgets(big_buffer, sizeof(big_buffer), state.replay_file)
-                assert ends_with(big_buffer, "\n")
-                big_buffer[strlen(big_buffer)-1] = '\0'
+        ev = Slice[byte]{}
+        ev.extend(&state.replay_fs_events_allocator, Slice[byte]{ptr = big_buffer, len = strlen(big_buffer)})
 
-                # Sok <size> <mtime> <path>
-                #
-                # or:
-                #
-                # Serror <path>
-                # <message>
-                if starts_with(big_buffer, "ok "):
-                    ev.ok = True
-                    ev.size = atoll(next_word(big_buffer))
-                    ev.mtime = atoll(next_word(next_word(big_buffer)))
-                    ev.path = state.replay_fs_events_allocator.strdup(next_word(next_word(next_word(big_buffer))))
-                elif starts_with(big_buffer, "error "):
-                    ev.ok = False
-                    ev.path = state.replay_fs_events_allocator.strdup(next_word(big_buffer))
-                    fgets(ev.error, sizeof(ev.error), state.replay_file)
-                    assert ends_with(ev.error, "\n")
-                    ev.error[strlen(ev.error) - 1] = '\0'
-                else:
-                    langserver_fail("failed to parse stat info in replay file")
-
+        if ends_with(big_buffer, " --> error\n"):
+            # add error line
+            fgets_ret = fgets(big_buffer, sizeof(big_buffer), state.replay_file)
+            assert fgets_ret != NULL
+            ev.extend(&state.replay_fs_events_allocator, Slice[byte]{ptr = big_buffer, len = strlen(big_buffer)})
+        elif starts_with(big_buffer, "READ("):
+            # add file content
+            close_paren = strrchr(big_buffer, ')')
+            assert close_paren != NULL
+            ret = sscanf(close_paren, ") %d bytes", &n)
+            assert ret == 1
+            assert n >= 0
+            while n --> 0:
                 c = fgetc(state.replay_file)
-                assert c == '\0'
-                state.replay_fs_events.append(&state.replay_fs_events_allocator, ev)
+                assert c != EOF
+                ev.append(&state.replay_fs_events_allocator, c as byte)
+            end = "\nEND OF READ\n"
+            ret = fread(big_buffer, 1, strlen(end), state.replay_file)
+            assert ret == strlen(end)
+            assert starts_with(big_buffer, end)
 
-            case 'R':  # read
-                ev = LangserverFSEvent{kind = LangserverFSEventKind.Read}
+        # make sure it's safe to treat these as strings
+        ev.append(&state.replay_fs_events_allocator, '\0')
+        ev.pop()
 
-                big_buffer[0] = '\0'
-                fgets(big_buffer, sizeof(big_buffer), state.replay_file)
-                assert ends_with(big_buffer, "\n")
-                big_buffer[strlen(big_buffer)-1] = '\0'
-
-                # Rok <size> <path>
-                # <content>
-                #
-                # or:
-                #
-                # Rerror <size> <path>
-                # <message>
-                if starts_with(big_buffer, "ok "):
-                    ev.ok = True
-                    ev.size = atoi(next_word(big_buffer))
-                    assert ev.size >= 0
-                    ev.path = state.replay_fs_events_allocator.strdup(next_word(next_word(big_buffer)))
-                    ev.content = state.replay_fs_events_allocator.alloc(ev.size as intnative)
-                    ret = fread(ev.content, 1, ev.size as intnative, state.replay_file)
-                    if ret < ev.size:
-                        langserver_fail("failed to read file content from replay file for replaying a read")
-                elif starts_with(big_buffer, "error "):
-                    ev.ok = False
-                    ev.size = atoi(next_word(big_buffer))
-                    assert ev.size >= 0
-                    ev.path = state.replay_fs_events_allocator.strdup(next_word(next_word(big_buffer)))
-                    fgets(ev.error, sizeof(ev.error), state.replay_file)
-                    assert ends_with(ev.error, "\n")
-                    ev.error[strlen(ev.error) - 1] = '\0'
-                else:
-                    langserver_fail("failed to parse read info in replay file")
-
-                c = fgetc(state.replay_file)
-                assert c == '\0'
-                state.replay_fs_events.append(&state.replay_fs_events_allocator, ev)
-
-            case EOF:
-                break
-            case _:
-                ret = ungetc(op_byte, state.replay_file)
-                assert ret != EOF
-                break
+        state.replay_fs_events.append(&state.replay_fs_events_allocator, ev)
 
     return True
+
+
+def find_event_by_prefix(state: LangserverState*, prefix: byte*) -> Slice[byte]*:
+    for ev = state.replay_fs_events.ptr; ev < state.replay_fs_events.end(); ev++:
+        if starts_with(ev.ptr, prefix):
+            return ev
+    return NULL
 
 
 def rr_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatResult:
@@ -154,37 +111,42 @@ def rr_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatRes
     if state.replay_file == NULL:
         result = analyzer_default_stat_func(analyzer_state, path)
     else:
-        result = AnalyzerStatResult{}
-        found = False
-
-        for p = state.replay_fs_events.ptr; p < state.replay_fs_events.end(); p++:
-            if p.kind == LangserverFSEventKind.Stat and strcmp(p.path, path) == 0:
-                result = AnalyzerStatResult{ok = p.ok, size = p.size, mtime = p.mtime, error = p.error}
-                found = True
-                break
-
-        if not found:
-            if getenv("JOULSP_JUST_LET_IT_READ") == NULL:
-                snprintf(
-                    big_buffer,
-                    sizeof(big_buffer),
-                    "the langserver tried to stat \"%s\" during replay, but there's no such stat in the replay file, and accessing the real file system is forbidden during replay",
-                    path,
-                )
-                langserver_fail(big_buffer)
+        snprintf(big_buffer, sizeof(big_buffer), "STAT(%s) --> ", path)
+        ev = find_event_by_prefix(state, big_buffer)
+        if ev != NULL:
+            p = &ev.ptr[strlen(big_buffer)]
+            size, mtime: int64
+            if sscanf(p, "ok size=%lld mtime=%lld\n", &size, &mtime) == 2:
+                result = AnalyzerStatResult{ok = True, size = size, mtime = mtime}
+            else:
+                assert starts_with(p, "error\n")
+                p = &p[6]
+                result = AnalyzerStatResult{ok = False}
+                snprintf(result.error, sizeof(result.error), "%.*s", strcspn(p, "\n") as int, p)
+        elif getenv("JOULSP_JUST_LET_IT_READ") != NULL:
             result = analyzer_default_stat_func(analyzer_state, path)
+        else:
+            snprintf(
+                big_buffer,
+                sizeof(big_buffer),
+                "the langserver tried to stat \"%s\" during replay, but there's no such stat in the replay file, and accessing the real file system is forbidden during replay",
+                path,
+            )
+            langserver_fail(big_buffer)
 
     # During record, write results to the record file
     if state.record_file != NULL:
         assert strstr(path, "\n") == NULL  # come on... why would someone name a file like this?
+        assert strstr(path, " --> ") == NULL  # come on... why would someone name a file like this?
         assert strstr(result.error, "\n") == NULL
         if result.ok:
             assert result.error[0] == '\0'
-            fprintf(state.record_file, "Sok %lld %lld %s\n", result.size, result.mtime, path)
+            fprintf(state.record_file, "STAT(%s) --> ok size=%lld mtime=%lld\n", path, result.size, result.mtime)
         else:
-            fprintf(state.record_file, "Serror %s\n%s\n", path, result.error)
-        # not needed, but this highlights nicely in 'less' command
-        fputc('\0', state.record_file)
+            assert result.size == 0
+            assert result.mtime == 0
+            fprintf(state.record_file, "STAT(%s) --> error\n%s\n", path, result.error)
+        fflush(state.record_file)  # make it available when this thing crashes
 
     return result
 
@@ -199,52 +161,63 @@ def rr_read_func(analyzer_state: AnalyzerState*, path: byte*, result: AnalyzerRe
     if state.replay_file == NULL:
         analyzer_default_read_func(analyzer_state, path, result)
     else:
-        found = False
-
-        for p = state.replay_fs_events.ptr; p < state.replay_fs_events.end(); p++:
-            if p.kind == LangserverFSEventKind.Read and strcmp(p.path, path) == 0 and p.size == result.content.len:
-                result.ok = p.ok
-                result.error = p.error
-                memcpy(result.content.ptr, p.content, result.content.len as intnative)
-                found = True
-                break
-
-        if not found:
-            if getenv("JOULSP_JUST_LET_IT_READ") == NULL:
-                snprintf(
-                    big_buffer,
-                    sizeof(big_buffer),
-                    "the langserver tried to read \"%s\" during replay, but there's no such read in the replay file, and accessing the real file system is forbidden during replay",
-                    path,
-                )
-                langserver_fail(big_buffer)
+        snprintf(big_buffer, sizeof(big_buffer), "READ(%s) %zd bytes --> ", path, result.content.len)
+        ev = find_event_by_prefix(state, big_buffer)
+        if ev != NULL:
+            p = &ev.ptr[strlen(big_buffer)]
+            if starts_with(p, "ok\n") and ev.len == strlen(big_buffer) + 3 + result.content.len:
+                result.ok = True
+                memcpy(result.content.ptr, &p[3], result.content.len)
+            else:
+                assert starts_with(p, "error\n")
+                p = &p[6]
+                result.ok = False
+                snprintf(result.error, sizeof(result.error), "%.*s", strcspn(p, "\n") as int, p)
+        elif getenv("JOULSP_JUST_LET_IT_READ") != NULL:
             analyzer_default_read_func(analyzer_state, path, result)
+        else:
+            snprintf(
+                big_buffer,
+                sizeof(big_buffer),
+                "the langserver tried to read \"%s\" during replay, but there's no such read in the replay file, and accessing the real file system is forbidden during replay",
+                path,
+            )
+            langserver_fail(big_buffer)
 
     # During record, write results to the record file
     if state.record_file != NULL:
         assert strstr(path, "\n") == NULL  # come on... why would someone name a file like this?
+        assert strstr(path, " --> ") == NULL  # come on... why would someone name a file like this?
         assert strstr(result.error, "\n") == NULL
+
         if result.ok:
             assert result.error[0] == '\0'
-            fprintf(state.record_file, "Rok %zd %s\n", result.content.len, path)
-            fwrite(result.content.ptr, 1, result.content.len, state.record_file)  # may contain '\0'
+            fprintf(state.record_file, "READ(%s) %zd bytes --> ok\n", path, result.content.len)
+            fwrite(result.content.ptr, 1, result.content.len, state.record_file)
+            # File content may contain this end marker, and it's not really
+            # used, because the file size is known. It's there only to make the
+            # replay files more human-readable.
+            fprintf(state.record_file, "\nEND OF READ\n")
         else:
-            fprintf(state.record_file, "Rerror %zd %s\n%s\n", result.content.len, path, result.error)
-        # not needed, but this highlights nicely in 'less' command
-        fputc('\0', state.record_file)
+            fprintf(state.record_file, "READ(%s) %zd bytes --> error\n%s\n", path, result.content.len, result.error)
+        fflush(state.record_file)  # make it available when this thing crashes
 
 
 @public
 def init_record_and_replay(state: LangserverState*) -> None:
     # Primeagen says, always add a version number, sure lets do it i guess
     # Update: He was right, I wanted to add a thing :)
-    file_format_header = "joulsp replay v3\n"
+    file_format_header = "joulsp replay v4"
 
     if state.replay_file != NULL:
-        big_buffer[0] = '\0'
-        fgets(big_buffer, sizeof(big_buffer), state.replay_file)
-        if strcmp(big_buffer, file_format_header) != 0:
+        memset(big_buffer, '\0', strlen(file_format_header))
+        fread(big_buffer, 1, strlen(file_format_header), state.replay_file)
+        if not starts_with(big_buffer, file_format_header):
             langserver_fail("unsupported file format in replay file")
+
+        # There should be a zero byte just after the header
+        c = fgetc(state.replay_file)
+        assert c == '\0'
 
         big_buffer[0] = '\0'
         fgets(big_buffer, sizeof(big_buffer), state.replay_file)
@@ -254,6 +227,8 @@ def init_record_and_replay(state: LangserverState*) -> None:
 
     if state.record_file != NULL:
         fputs(file_format_header, state.record_file)
+        fputc('\0', state.record_file)  # prevent e.g. git from treating it as text file and messing up line endings
+
         jb = JSONBuilder{}
         jb.begin_object()
         jb.key("windows").boolean(state.analyzer_state.windows_paths)
@@ -271,7 +246,7 @@ def init_record_and_replay(state: LangserverState*) -> None:
 @public
 def record_input(state: LangserverState*, input: Slice[byte]) -> None:
     assert state.record_file != NULL
-    fputc('I', state.record_file)
+    fprintf(state.record_file, "INPUT %zd bytes\n", input.len)
     fwrite(input.ptr, 1, input.len, state.record_file)
-    fputc('\0', state.record_file)
+    fprintf(state.record_file, "\nEND OF INPUT\n")
     fflush(state.record_file)  # make input available when this thing crashes
