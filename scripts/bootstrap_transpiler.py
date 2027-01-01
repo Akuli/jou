@@ -17,6 +17,7 @@ from the full Jou compiler:
 
 from __future__ import annotations
 
+import platform
 import argparse
 import itertools
 import functools
@@ -302,9 +303,8 @@ class JouType:
             # Use a typedef to get sane syntax for these bad boiis
             n = next(GLOBAL_NAME_COUNTER)
             assert self.funcptr_argtypes is not None
-            assert self.funcptr_return_type is not None
             args = ", ".join(at.to_c() for at in self.funcptr_argtypes) or "void"
-            return_type = self.funcptr_return_type.to_c()
+            return_type = "void" if self.funcptr_return_type is None else self.funcptr_return_type.to_c()
             print(f"// Create typedef for Jou funcptr type {self.name}")
             print(f"typedef {return_type} (*funcptr{n})({args});")
             print()
@@ -1150,9 +1150,8 @@ class Parser:
             elif self.tokens[0].code == "global":
                 self.eat("global")
                 name, type, value = self.parse_name_type_value()
-                assert value is None
                 self.eat("newline")
-                result = ("global_var_def", name, type, decors)
+                result = ("global_var_def", name, type, value, decors)
             elif self.tokens[0].code == "class":
                 result = self.parse_class(decors)
             elif self.tokens[0].code == "union":
@@ -1302,6 +1301,8 @@ def parse_file(path):
         "NETBSD": jou_bool(sys.platform.startswith("netbsd")),
         "LINUX": jou_bool(sys.platform.startswith("linux")),
         "IS_32BIT": jou_bool(sys.maxsize < 2**32),
+        "X86_CPU": jou_bool(platform.machine().lower() in ["x86", "x86_64", "amd64", "i386", "i486", "i586", "i686"]),
+        "ARM_CPU": jou_bool(platform.machine().lower().startswith(("arm", "aarch64"))),
     }
     ENUMS[path] = {}
 
@@ -1653,6 +1654,32 @@ def find_function(path: str, func_name: str):
     return result
 
 
+def global_initializer_to_c(path: str, expr: AST, expected_type: JouType) -> str:
+    if expr[0] == "array":
+        _, item_asts = expr
+        assert expected_type.is_array()
+        assert expected_type.inner_type is not None
+        items = [
+            global_initializer_to_c(path, item, expected_type.inner_type)
+            for item in item_asts
+        ]
+        return "{ .items = { " + ", ".join(items) + " } }"
+
+    if expr[0] == "integer_constant":
+        return jou_integer(expected_type, expr[1]).c_code
+
+    if expr[0] == "negate":
+        return "-" + global_initializer_to_c(path, expr[1], expected_type)
+
+    if expr[0] == "string":
+        return jou_string(expr[1]).c_code
+
+    if expr[0] == "constant":
+        return expr[1].c_code
+
+    raise NotImplementedError(expr)
+
+
 # Returns a pointer to a global variable
 def find_global_var_ptr(path, varname):
     try:
@@ -1666,16 +1693,24 @@ def find_global_var_ptr(path, varname):
         if ast[:2] == ("global_var_def", varname):
             # Create new global variable
             # TODO: numbered naming for non-public globals?
-            _, _, vartype_ast, decors, location = ast
+            _, _, vartype_ast, value_ast, decors, location = ast
             vartype = type_from_ast(path, vartype_ast)
             vartype_c = vartype.to_c()
+            value_c = (
+                ""
+                if value_ast is None
+                else " = " + global_initializer_to_c(path, value_ast, vartype)
+            )
             print(f"// Create global variable {varname} according to {path}.")
             if SPLIT_COUNTER is not None:
-                # Extern it in all but one compilation
-                print(f"#ifndef SPLIT{next(SPLIT_COUNTER)}")
-                print("extern")
+                split = next(SPLIT_COUNTER)
+                print(f"#ifndef SPLIT{split}")
+                print(f"extern {vartype_c} jou_g_{varname};")
+                print("#else")
+                print(f"{vartype_c} jou_g_{varname}{value_c};")
                 print("#endif")
-            print(f"{vartype_c} jou_g_{varname};")
+            else:
+                print(f"{vartype_c} jou_g_{varname}{value_c};")
             print()
             result = JouValue(vartype.pointer_type(), f"(&jou_g_{varname})")
             break
