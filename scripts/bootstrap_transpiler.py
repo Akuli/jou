@@ -1654,6 +1654,32 @@ def find_function(path: str, func_name: str):
     return result
 
 
+def global_initializer_to_c(path: str, expr: AST, expected_type: JouType) -> str:
+    if expr[0] == "array":
+        _, item_asts = expr
+        assert expected_type.is_array()
+        assert expected_type.inner_type is not None
+        items = [
+            global_initializer_to_c(path, item, expected_type.inner_type)
+            for item in item_asts
+        ]
+        return "{ .items = { " + ", ".join(items) + " } }"
+
+    if expr[0] == "integer_constant":
+        return jou_integer(expected_type, expr[1]).c_code
+
+    if expr[0] == "negate":
+        return "-" + global_initializer_to_c(path, expr[1], expected_type)
+
+    if expr[0] == "string":
+        return jou_string(expr[1]).c_code
+
+    if expr[0] == "constant":
+        return expr[1].c_code
+
+    raise NotImplementedError(expr)
+
+
 # Returns a pointer to a global variable
 def find_global_var_ptr(path, varname):
     try:
@@ -1668,16 +1694,23 @@ def find_global_var_ptr(path, varname):
             # Create new global variable
             # TODO: numbered naming for non-public globals?
             _, _, vartype_ast, value_ast, decors, location = ast
-            assert value_ast is None, value_ast
             vartype = type_from_ast(path, vartype_ast)
             vartype_c = vartype.to_c()
+            value_c = (
+                ""
+                if value_ast is None
+                else " = " + global_initializer_to_c(path, value_ast, vartype)
+            )
             print(f"// Create global variable {varname} according to {path}.")
             if SPLIT_COUNTER is not None:
-                # Extern it in all but one compilation
-                print(f"#ifndef SPLIT{next(SPLIT_COUNTER)}")
-                print("extern")
+                split = next(SPLIT_COUNTER)
+                print(f"#ifndef SPLIT{split}")
+                print(f"extern {vartype_c} jou_g_{varname};")
+                print("#else")
+                print(f"{vartype_c} jou_g_{varname}{value_c};")
                 print("#endif")
-            print(f"{vartype_c} jou_g_{varname};")
+            else:
+                print(f"{vartype_c} jou_g_{varname}{value_c};")
             print()
             result = JouValue(vartype.pointer_type(), f"(&jou_g_{varname})")
             break
