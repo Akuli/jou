@@ -94,7 +94,7 @@ def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bo
     return True
 
 
-def find_event_by_prefix(analyzer_state: AnalyzerState*, prefix: byte*) -> Slice[byte]*:
+def find_event_by_prefix(state: LangserverState*, prefix: byte*) -> Slice[byte]*:
     for ev = state.replay_fs_events.ptr; ev < state.replay_fs_events.end(); ev++:
         if starts_with(ev.ptr, prefix):
             return ev
@@ -112,7 +112,7 @@ def rr_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatRes
         result = analyzer_default_stat_func(analyzer_state, path)
     else:
         snprintf(big_buffer, sizeof(big_buffer), "STAT(%s) --> ", path)
-        ev = find_event_by_prefix(analyzer_state, big_buffer)
+        ev = find_event_by_prefix(state, big_buffer)
         if ev != NULL:
             p = &ev.ptr[strlen(big_buffer)]
             size, mtime: int64
@@ -163,7 +163,6 @@ def rr_read_func(analyzer_state: AnalyzerState*, path: byte*, result: AnalyzerRe
     else:
         snprintf(big_buffer, sizeof(big_buffer), "READ(%s) %zd bytes --> ", path, result.content.len)
         ev = find_event_by_prefix(state, big_buffer)
-
         if ev != NULL:
             p = &ev.ptr[strlen(big_buffer)]
             if starts_with(p, "ok\n") and ev.len == strlen(big_buffer) + 3 + result.content.len:
