@@ -47,8 +47,7 @@ set -e -o pipefail
 numbered_commits=(
     # The numbering does not start from 0 for historical reasons. Commit 001
     # was just before the original compiler written in C was deleted.
-    034_6267288945d0402f4e9016766fddcf76e0eafea6  # <-- "./windows_setup.sh --small" starts from here! release 2026-12-20-1000
-    035_4c756cf9bbac6d3a36927b4b7435f5a5fcac4242  # release 2026-12-30-1100
+    035_4c756cf9bbac6d3a36927b4b7435f5a5fcac4242  # <-- "./windows_setup.sh --small" starts from here! release 2026-12-30-1100
 )
 
 # This should be an item of the above list according to what
@@ -65,7 +64,7 @@ numbered_commits=(
 #
 #   2.  Delete tmp/bootstrap_cache and `jou_bootstrap`. Run `make`. Fix any
 #       errors you get until `make` succeeds.
-bootstrap_transpiler_numbered_commit=034_6267288945d0402f4e9016766fddcf76e0eafea6
+bootstrap_transpiler_numbered_commit=035_4c756cf9bbac6d3a36927b4b7435f5a5fcac4242
 
 if [[ "${OS:=$(uname)}" =~ Windows ]]; then
     source activate
