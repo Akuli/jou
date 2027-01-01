@@ -94,6 +94,13 @@ def read_input_from_replay_file(state: LangserverState*, out: List[byte]*) -> bo
     return True
 
 
+def find_event_by_prefix(analyzer_state: AnalyzerState*, prefix: byte*) -> Slice[byte]*:
+    for ev = state.replay_fs_events.ptr; ev < state.replay_fs_events.end(); ev++:
+        if starts_with(ev.ptr, prefix):
+            return ev
+    return NULL
+
+
 def rr_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatResult:
     # This is a bit hacky, but it works
     offset = &(NULL as LangserverState*).analyzer_state as intnative
@@ -104,34 +111,28 @@ def rr_stat_func(analyzer_state: AnalyzerState*, path: byte*) -> AnalyzerStatRes
     if state.replay_file == NULL:
         result = analyzer_default_stat_func(analyzer_state, path)
     else:
-        result = AnalyzerStatResult{}
-        found = False
-
         snprintf(big_buffer, sizeof(big_buffer), "STAT(%s) --> ", path)
-        for ev = state.replay_fs_events.ptr; ev < state.replay_fs_events.end(); ev++:
-            if starts_with(ev.ptr, big_buffer):
-                p = &ev.ptr[strlen(big_buffer)]
-                size, mtime: int64
-                if sscanf(p, "ok size=%lld mtime=%lld\n", &size, &mtime) == 2:
-                    result = AnalyzerStatResult{ok = True, size = size, mtime = mtime}
-                else:
-                    assert starts_with(p, "error\n")
-                    p = &p[6]
-                    result = AnalyzerStatResult{ok = False}
-                    snprintf(result.error, sizeof(result.error), "%.*s", strcspn(p, "\n") as int, p)
-                found = True
-                break
-
-        if not found:
-            if getenv("JOULSP_JUST_LET_IT_READ") == NULL:
-                snprintf(
-                    big_buffer,
-                    sizeof(big_buffer),
-                    "the langserver tried to stat \"%s\" during replay, but there's no such stat in the replay file, and accessing the real file system is forbidden during replay",
-                    path,
-                )
-                langserver_fail(big_buffer)
+        ev = find_event_by_prefix(analyzer_state, big_buffer)
+        if ev != NULL:
+            p = &ev.ptr[strlen(big_buffer)]
+            size, mtime: int64
+            if sscanf(p, "ok size=%lld mtime=%lld\n", &size, &mtime) == 2:
+                result = AnalyzerStatResult{ok = True, size = size, mtime = mtime}
+            else:
+                assert starts_with(p, "error\n")
+                p = &p[6]
+                result = AnalyzerStatResult{ok = False}
+                snprintf(result.error, sizeof(result.error), "%.*s", strcspn(p, "\n") as int, p)
+        elif getenv("JOULSP_JUST_LET_IT_READ") != NULL:
             result = analyzer_default_stat_func(analyzer_state, path)
+        else:
+            snprintf(
+                big_buffer,
+                sizeof(big_buffer),
+                "the langserver tried to stat \"%s\" during replay, but there's no such stat in the replay file, and accessing the real file system is forbidden during replay",
+                path,
+            )
+            langserver_fail(big_buffer)
 
     # During record, write results to the record file
     if state.record_file != NULL:
@@ -160,33 +161,29 @@ def rr_read_func(analyzer_state: AnalyzerState*, path: byte*, result: AnalyzerRe
     if state.replay_file == NULL:
         analyzer_default_read_func(analyzer_state, path, result)
     else:
-        found = False
-
         snprintf(big_buffer, sizeof(big_buffer), "READ(%s) %zd bytes --> ", path, result.content.len)
-        for ev = state.replay_fs_events.ptr; ev < state.replay_fs_events.end(); ev++:
-            if starts_with(ev.ptr, big_buffer):
-                p = &ev.ptr[strlen(big_buffer)]
-                if starts_with(p, "ok\n") and ev.len == strlen(big_buffer) + 3 + result.content.len:
-                    result.ok = True
-                    memcpy(result.content.ptr, &p[3], result.content.len)
-                else:
-                    assert starts_with(p, "error\n")
-                    p = &p[6]
-                    result.ok = False
-                    snprintf(result.error, sizeof(result.error), "%.*s", strcspn(p, "\n") as int, p)
-                found = True
-                break
+        ev = find_event_by_prefix(state, big_buffer)
 
-        if not found:
-            if getenv("JOULSP_JUST_LET_IT_READ") == NULL:
-                snprintf(
-                    big_buffer,
-                    sizeof(big_buffer),
-                    "the langserver tried to read \"%s\" during replay, but there's no such read in the replay file, and accessing the real file system is forbidden during replay",
-                    path,
-                )
-                langserver_fail(big_buffer)
+        if ev != NULL:
+            p = &ev.ptr[strlen(big_buffer)]
+            if starts_with(p, "ok\n") and ev.len == strlen(big_buffer) + 3 + result.content.len:
+                result.ok = True
+                memcpy(result.content.ptr, &p[3], result.content.len)
+            else:
+                assert starts_with(p, "error\n")
+                p = &p[6]
+                result.ok = False
+                snprintf(result.error, sizeof(result.error), "%.*s", strcspn(p, "\n") as int, p)
+        elif getenv("JOULSP_JUST_LET_IT_READ") != NULL:
             analyzer_default_read_func(analyzer_state, path, result)
+        else:
+            snprintf(
+                big_buffer,
+                sizeof(big_buffer),
+                "the langserver tried to read \"%s\" during replay, but there's no such read in the replay file, and accessing the real file system is forbidden during replay",
+                path,
+            )
+            langserver_fail(big_buffer)
 
     # During record, write results to the record file
     if state.record_file != NULL:
